@@ -50,12 +50,11 @@ export function AccountRevealMenu() {
   const archie = links.filter((l) => l.cluster === "archie");
   const support = links.filter((l) => l.cluster === "support");
 
+  // A11y: move focus into the dialog without painting a selected/pressed ring.
+  // Keyboard users still get :focus-visible on rows they Tab to.
   useEffect(() => {
     if (!open) return;
-    const first = panelRef.current?.querySelector<HTMLElement>(
-      "a[href], button:not([disabled])",
-    );
-    first?.focus();
+    panelRef.current?.focus({ preventScroll: true });
   }, [open]);
 
   // Keep mounted while animating so close doesn't flash-empty
@@ -68,8 +67,9 @@ export function AccountRevealMenu() {
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
+      tabIndex={-1}
       data-account-reveal-menu
-      className="story-account-reveal-menu fixed inset-y-0 left-0 z-[45] flex flex-col xl:hidden"
+      className="story-account-reveal-menu fixed inset-y-0 left-0 z-[45] flex flex-col outline-none xl:hidden"
       style={{
         width: `${ACCOUNT_REVEAL_OPEN_FRACTION * 100}%`,
         paddingTop: "env(safe-area-inset-top, 0px)",

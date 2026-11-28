@@ -9,13 +9,17 @@ import { join } from "node:path";
 import {
   ACCOUNT_REVEAL_DIM_OPACITY,
   ACCOUNT_REVEAL_EDGE_LOCK_PX,
-  ACCOUNT_REVEAL_EDGE_OPEN_PX,
+  ACCOUNT_REVEAL_NARROW_EDGE_PX,
   ACCOUNT_REVEAL_OPEN_FRACTION,
+  ACCOUNT_REVEAL_OPEN_START_FRACTION,
   ACCOUNT_REVEAL_OPEN_THRESHOLD,
   ACCOUNT_REVEAL_RADIUS_PX,
   ACCOUNT_REVEAL_SETTLE_S,
+  accountRevealOpenStartPx,
   clamp01,
+  isAccountRevealConflictTarget,
   isAccountRevealEdgeStart,
+  isAccountRevealOpenStart,
   revealDimOpacity,
   revealRadiusPx,
   revealTranslatePx,
@@ -30,6 +34,9 @@ assert.equal(ACCOUNT_REVEAL_OPEN_FRACTION, 0.8);
 assert.equal(ACCOUNT_REVEAL_RADIUS_PX, 32);
 assert.ok(ACCOUNT_REVEAL_SETTLE_S <= 0.36 && ACCOUNT_REVEAL_SETTLE_S >= 0.28);
 assert.ok(ACCOUNT_REVEAL_DIM_OPACITY > 0.2 && ACCOUNT_REVEAL_DIM_OPACITY < 0.55);
+assert.equal(ACCOUNT_REVEAL_OPEN_START_FRACTION, 0.33);
+assert.equal(ACCOUNT_REVEAL_NARROW_EDGE_PX, 28);
+assert.equal(accountRevealOpenStartPx(390), 390 * 0.33);
 
 assert.equal(clamp01(-1), 0);
 assert.equal(clamp01(2), 1);
@@ -67,15 +74,83 @@ assert.equal(
   true,
 );
 
-assert.equal(ACCOUNT_REVEAL_EDGE_OPEN_PX, 36);
 assert.ok(ACCOUNT_REVEAL_EDGE_LOCK_PX >= 8 && ACCOUNT_REVEAL_EDGE_LOCK_PX <= 20);
 assert.ok(
   ACCOUNT_REVEAL_OPEN_THRESHOLD >= 0.25 && ACCOUNT_REVEAL_OPEN_THRESHOLD <= 0.5,
 );
+
+// Ordinary page: leftmost 33% of usable width is the start region.
+assert.equal(
+  isAccountRevealOpenStart({
+    clientX: 0,
+    viewportWidth: 390,
+    conflict: false,
+    continuumEdgeOwns: false,
+  }),
+  true,
+);
+assert.equal(
+  isAccountRevealOpenStart({
+    clientX: Math.floor(390 * 0.33),
+    viewportWidth: 390,
+    conflict: false,
+    continuumEdgeOwns: false,
+  }),
+  true,
+);
+assert.equal(
+  isAccountRevealOpenStart({
+    clientX: Math.floor(390 * 0.33) + 1,
+    viewportWidth: 390,
+    conflict: false,
+    continuumEdgeOwns: false,
+  }),
+  false,
+);
+
+// Conflict surface: only narrow edge (avatar still opens separately).
+assert.equal(
+  isAccountRevealOpenStart({
+    clientX: 20,
+    viewportWidth: 390,
+    conflict: true,
+    continuumEdgeOwns: false,
+  }),
+  true,
+);
+assert.equal(
+  isAccountRevealOpenStart({
+    clientX: 80,
+    viewportWidth: 390,
+    conflict: true,
+    continuumEdgeOwns: false,
+  }),
+  false,
+);
+
+// Continuum / iOS-back owns the narrow left strip on deep routes.
+assert.equal(
+  isAccountRevealOpenStart({
+    clientX: 10,
+    viewportWidth: 390,
+    conflict: false,
+    continuumEdgeOwns: true,
+  }),
+  false,
+);
+assert.equal(
+  isAccountRevealOpenStart({
+    clientX: 80,
+    viewportWidth: 390,
+    conflict: false,
+    continuumEdgeOwns: true,
+  }),
+  true,
+);
+
 assert.equal(isAccountRevealEdgeStart(0), true);
-assert.equal(isAccountRevealEdgeStart(36), true);
-assert.equal(isAccountRevealEdgeStart(37), false);
-assert.equal(isAccountRevealEdgeStart(-1), false);
+assert.equal(isAccountRevealEdgeStart(28), true);
+assert.equal(isAccountRevealEdgeStart(29), false);
 
 assert.equal(
   shouldOpenReveal({
@@ -105,6 +180,9 @@ assert.equal(
   true,
 );
 
+// Conflict helper is structural (Element.closest) — null target is safe.
+assert.equal(isAccountRevealConflictTarget(null), false);
+
 const layout = read("src/app/layout.tsx");
 assert.match(layout, /AccountRevealShell/);
 
@@ -112,6 +190,8 @@ const nav = read("src/components/GlobalNav.tsx");
 assert.match(nav, /open-account-reveal/);
 assert.match(nav, /Open account menu/);
 assert.match(nav, /useAccountRevealOptional/);
+assert.match(nav, /story-account-reveal-trigger/);
+assert.match(nav, /\.blur\(\)/);
 assert.doesNotMatch(nav, /FederatedNavDrawer/);
 assert.doesNotMatch(nav, /Open network menu/);
 assert.match(nav, /xl:hidden/);
@@ -119,17 +199,18 @@ assert.match(nav, /xl:hidden/);
 const shell = read("src/components/nav/AccountRevealShell.tsx");
 assert.match(shell, /data-account-reveal-surface/);
 assert.match(shell, /data-account-reveal-dim/);
-assert.match(shell, /data-account-reveal-edge/);
-assert.match(shell, /touchAction:\s*"none"/);
 assert.match(shell, /h-dvh/);
 assert.match(shell, /overflow-y-auto/);
 assert.match(shell, /AccountRevealMenu/);
+assert.doesNotMatch(shell, /data-account-reveal-edge/);
+assert.doesNotMatch(shell, /touchAction:\s*"none"/);
 
 const menu = read("src/components/nav/AccountRevealMenu.tsx");
 assert.match(menu, /buildAccountRevealDestinations/);
 assert.match(menu, /Settings and support/);
 assert.match(menu, /xl:hidden/);
 assert.match(menu, /swipe left or tap the exposed strip/i);
+assert.match(menu, /tabIndex=\{-1\}/);
 assert.doesNotMatch(menu, /Close account menu/);
 assert.doesNotMatch(menu, /close-account-reveal/);
 assert.doesNotMatch(menu, /GhostExamplesControl|Animated search examples/);
@@ -159,9 +240,11 @@ const provider = read("src/components/nav/AccountRevealProvider.tsx");
 assert.match(provider, /softSettleHaptic/);
 assert.match(provider, /data-account-reveal/);
 assert.match(provider, /reducedMotion/);
-assert.match(provider, /isAccountRevealEdgeStart/);
+assert.match(provider, /isAccountRevealOpenStart/);
+assert.match(provider, /isAccountRevealConflictTarget/);
 assert.match(provider, /shouldOpenReveal/);
-assert.match(provider, /ACCOUNT_REVEAL_EDGE_OPEN_PX/);
+assert.match(provider, /ACCOUNT_REVEAL_NARROW_EDGE_PX/);
+assert.match(provider, /routeDepth/);
 assert.match(provider, /capture:\s*true/);
 assert.match(provider, /preventDefault/);
 assert.match(provider, /data-account-reveal", "edge"/);
@@ -173,6 +256,7 @@ assert.match(swipe, /data-account-reveal/);
 const css = read("src/app/globals.css");
 assert.match(css, /\.story-account-reveal-surface/);
 assert.match(css, /\.story-account-reveal-menu/);
+assert.match(css, /\.story-account-reveal-trigger/);
 assert.match(css, /scrollbar-width:\s*none/);
 assert.match(
   css,

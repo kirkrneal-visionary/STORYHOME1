@@ -6,15 +6,15 @@ import {
   useAccountReveal,
 } from "@/components/nav/AccountRevealProvider";
 import { AccountRevealMenu } from "@/components/nav/AccountRevealMenu";
-import { ACCOUNT_REVEAL_EDGE_OPEN_PX } from "@/lib/navigation/account-reveal";
 
 /**
  * Root container: menu under + main surface that slides as one unit
  * (header, page, floating controls, bottom dock).
  *
- * Surface is viewport-tall with internal scroll so `position: fixed` chrome
- * stays floating (not buried at the document footer) and still translates
- * with the page when the reveal opens.
+ * Scroll owner is the surface (viewport-tall). Fixed header/dock stay
+ * anchored to that viewport so content scrolls behind the dock; the whole
+ * surface still translates horizontally for the reveal. No gesture overlay —
+ * open-start is handled by capture listeners (33% zone).
  */
 export function AccountRevealShell({ children }: { children: ReactNode }) {
   return (
@@ -36,8 +36,6 @@ function AccountRevealShellInner({ children }: { children: ReactNode }) {
     reducedMotion,
   } = useAccountReveal();
 
-  const closed = progress <= 0.001;
-
   return (
     <div className="story-account-reveal-root relative h-dvh w-full overflow-hidden">
       <Suspense fallback={null}>
@@ -51,24 +49,6 @@ function AccountRevealShellInner({ children }: { children: ReactNode }) {
         {...surfaceHandlers}
       >
         {children}
-
-        {/*
-          Left-edge gesture lane — touch-action:none so Home/page scroll cannot
-          claim the strip before the reveal locks. Fixed to the surface (viewport
-          panel) so it does not scroll away. Below header z-50 so avatar taps
-          still work. Removed while open (dim owns close).
-        */}
-        {closed ? (
-          <div
-            aria-hidden
-            data-account-reveal-edge
-            className="pointer-events-auto fixed inset-y-0 left-0 z-40 xl:hidden"
-            style={{
-              width: ACCOUNT_REVEAL_EDGE_OPEN_PX,
-              touchAction: "none",
-            }}
-          />
-        ) : null}
 
         {/* Dim + tap-to-close on the exposed strip / covered content (no blur) */}
         {progress > 0.001 ? (

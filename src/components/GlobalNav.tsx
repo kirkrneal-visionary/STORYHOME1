@@ -90,12 +90,17 @@ export default function GlobalNav() {
         {/* Mobile: avatar/menu left opens unified account reveal (X-style) */}
         {isLoggedIn && user ? (
           <NavPressButton
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink transition-colors hover:text-gold xl:hidden"
+            className="story-account-reveal-trigger inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink transition-colors hover:text-gold xl:hidden"
             aria-label="Open account menu"
             aria-expanded={drawerOpen}
             aria-controls="account-reveal-menu"
             traceName="open-account-reveal"
-            onClick={() => reveal?.openReveal()}
+            onClick={(e) => {
+              // Drop pointer/touch focus so iOS does not paint a blue outline
+              // while the drawer opens; keyboard :focus-visible stays intact.
+              (e.currentTarget as HTMLButtonElement).blur();
+              reveal?.openReveal();
+            }}
           >
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy text-xs text-paper ring-1 ring-gold/40">
               {user.initials}
@@ -103,12 +108,15 @@ export default function GlobalNav() {
           </NavPressButton>
         ) : (
           <NavPressButton
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink transition-colors hover:text-gold xl:hidden"
+            className="story-account-reveal-trigger inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink transition-colors hover:text-gold xl:hidden"
             aria-label="Open account menu"
             aria-expanded={drawerOpen}
             aria-controls="account-reveal-menu"
             traceName="open-account-reveal"
-            onClick={() => reveal?.openReveal()}
+            onClick={(e) => {
+              (e.currentTarget as HTMLButtonElement).blur();
+              reveal?.openReveal();
+            }}
           >
             <Menu className="h-5 w-5" />
           </NavPressButton>
