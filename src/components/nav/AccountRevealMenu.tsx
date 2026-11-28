@@ -6,7 +6,6 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useApp } from "@/components/AppContext";
 import { useAuth } from "@/components/AuthContext";
 import { useAccountReveal } from "@/components/nav/AccountRevealProvider";
-import { NavPressButton } from "@/components/nav/NavPressButton";
 import { PrimaryNavLink } from "@/components/nav/PrimaryNavLink";
 import { useArchieEntryHref } from "@/hooks/useArchieEntryHref";
 import { accountLabel } from "@/lib/auth";
@@ -19,6 +18,7 @@ import { cn } from "@/lib/utils";
 /**
  * Left account/navigation panel revealed under the sliding main surface.
  * Profile + identity top; labeled icon rows; Settings/support near bottom.
+ * No X close — swipe left or tap the exposed strip only.
  */
 export function AccountRevealMenu() {
   const { user, isLoggedIn } = useAuth();
@@ -28,7 +28,7 @@ export function AccountRevealMenu() {
   const archieEntryHref = useArchieEntryHref();
   const { open, progress, closeReveal } = useAccountReveal();
   const titleId = useId();
-  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
   const section = searchParams.get("section");
   const mode = searchParams.get("mode");
 
@@ -52,7 +52,10 @@ export function AccountRevealMenu() {
 
   useEffect(() => {
     if (!open) return;
-    closeRef.current?.focus();
+    const first = panelRef.current?.querySelector<HTMLElement>(
+      "a[href], button:not([disabled])",
+    );
+    first?.focus();
   }, [open]);
 
   // Keep mounted while animating so close doesn't flash-empty
@@ -60,6 +63,7 @@ export function AccountRevealMenu() {
 
   return (
     <aside
+      ref={panelRef}
       id="account-reveal-menu"
       role="dialog"
       aria-modal="true"
@@ -72,7 +76,7 @@ export function AccountRevealMenu() {
         paddingBottom: "env(safe-area-inset-bottom, 0px)",
       }}
     >
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6 pt-3">
+      <div className="story-account-reveal-menu-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6 pt-3">
         <div className="mb-5 flex items-start gap-3">
           {isLoggedIn && user ? (
             <PrimaryNavLink
@@ -115,17 +119,6 @@ export function AccountRevealMenu() {
               </span>
             </div>
           )}
-          <NavPressButton
-            ref={closeRef}
-            onClick={closeReveal}
-            aria-label="Close account menu"
-            traceName="close-account-reveal"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink hover:text-gold"
-          >
-            <span aria-hidden className="text-xl leading-none">
-              ×
-            </span>
-          </NavPressButton>
         </div>
 
         <nav aria-label="Account" className="flex flex-col gap-0.5">

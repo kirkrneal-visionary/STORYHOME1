@@ -67,14 +67,14 @@ assert.equal(
   true,
 );
 
-assert.equal(ACCOUNT_REVEAL_EDGE_OPEN_PX, 28);
+assert.equal(ACCOUNT_REVEAL_EDGE_OPEN_PX, 36);
 assert.ok(ACCOUNT_REVEAL_EDGE_LOCK_PX >= 8 && ACCOUNT_REVEAL_EDGE_LOCK_PX <= 20);
 assert.ok(
   ACCOUNT_REVEAL_OPEN_THRESHOLD >= 0.25 && ACCOUNT_REVEAL_OPEN_THRESHOLD <= 0.5,
 );
 assert.equal(isAccountRevealEdgeStart(0), true);
-assert.equal(isAccountRevealEdgeStart(28), true);
-assert.equal(isAccountRevealEdgeStart(29), false);
+assert.equal(isAccountRevealEdgeStart(36), true);
+assert.equal(isAccountRevealEdgeStart(37), false);
 assert.equal(isAccountRevealEdgeStart(-1), false);
 
 assert.equal(
@@ -119,12 +119,19 @@ assert.match(nav, /xl:hidden/);
 const shell = read("src/components/nav/AccountRevealShell.tsx");
 assert.match(shell, /data-account-reveal-surface/);
 assert.match(shell, /data-account-reveal-dim/);
+assert.match(shell, /data-account-reveal-edge/);
+assert.match(shell, /touchAction:\s*"none"/);
+assert.match(shell, /h-dvh/);
+assert.match(shell, /overflow-y-auto/);
 assert.match(shell, /AccountRevealMenu/);
 
 const menu = read("src/components/nav/AccountRevealMenu.tsx");
 assert.match(menu, /buildAccountRevealDestinations/);
 assert.match(menu, /Settings and support/);
 assert.match(menu, /xl:hidden/);
+assert.match(menu, /swipe left or tap the exposed strip/i);
+assert.doesNotMatch(menu, /Close account menu/);
+assert.doesNotMatch(menu, /close-account-reveal/);
 assert.doesNotMatch(menu, /GhostExamplesControl|Animated search examples/);
 assert.doesNotMatch(menu, /map layers|Toolbox|Measure/);
 
@@ -132,6 +139,8 @@ const dest = read("src/lib/navigation/account-reveal-destinations.ts");
 assert.match(dest, /mayUseStoryPro/);
 assert.match(dest, /mayManageBrokerage/);
 assert.match(dest, /Story Pro/);
+assert.match(dest, /id:\s*"home"/);
+assert.match(dest, /label:\s*"Home"/);
 assert.match(dest, /label: "Settings"/);
 assert.match(dest, /label: "Contact"/);
 assert.match(dest, /label: "Accessibility"/);
@@ -164,6 +173,7 @@ assert.match(swipe, /data-account-reveal/);
 const css = read("src/app/globals.css");
 assert.match(css, /\.story-account-reveal-surface/);
 assert.match(css, /\.story-account-reveal-menu/);
+assert.match(css, /scrollbar-width:\s*none/);
 assert.match(
   css,
   /html\[data-account-reveal="open"\] \.story-account-reveal-surface/,

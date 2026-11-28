@@ -5,7 +5,7 @@
 
 ## In progress
 
-- Account reveal edge swipe open (SHCS-47): left-edge (~28px) swipe-right opens the X-style drawer without tapping avatar; must not steal map pan or Continuum swipe-back; keep drag-to-close + avatar tap. Builds on #329.
+- Account reveal polish (SHCS-48): swipe-open from Home + anytime (edge lane ~36px), hide scrollbar, viewport surface so floating dock is not footer-buried, Home row in drawer, no X close (swipe/tap strip). Builds on #329/#330.
 - Archie Research iOS panel reorg (SHCS-45): Property | Area | Saved | Ask Archie destinations; Map | Tools | Locate dock above sheet; Property drill-ins (Ownership / Values & tax / Roads & traffic / Analysis / Sources); no new backends. Builds on parcel one-sheet (#327).
 - Archie parcel one-sheet (founder GO 2026-11-28): one Research bottom sheet with proven Archie only; utilities = PUCT water/sewer provider rows only (omit unknown). Destinations supersede the old mega-scroll for phone/iOS.
 - Imagery first pass (founder GO 2026-11-28): **Google-only** satellite for Imagery/Hybrid (world coverage when key+flag on; fail soft / no USGS·NAIP·Esri stack under Google). Premium dual-stroke country/state/county + highway overlays. Admin lines **always on Imagery/Hybrid** (Parcels toggles CAD lot lines only; Texas counties = 7 CAD). Research 3D + Imagery: DEM drape only (no soft hillshade wash); no auto zoom-out while the desk zooms. Map polish (SHCS-43): CAD seats/majors on Imagery+Streets, brighter 7-county borders, parcel select = premium border (no yellow wash). See `docs/shi/ARCHIE-LAUNCH7-MAP.md`.

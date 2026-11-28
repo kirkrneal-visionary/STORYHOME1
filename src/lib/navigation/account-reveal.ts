@@ -30,12 +30,13 @@ export const ACCOUNT_REVEAL_VERTICAL_CANCEL_PX = 56;
 
 /**
  * Left-edge exclusive zone (px) for swipe-to-open.
- * Matches Story Continuum swipe-back edge so one thin strip owns the gesture.
+ * Slightly wider than Continuum’s 28px so Home / tall pages stay reliable;
+ * still edge-only so Research map pan is not stolen mid-canvas.
  */
-export const ACCOUNT_REVEAL_EDGE_OPEN_PX = 28;
+export const ACCOUNT_REVEAL_EDGE_OPEN_PX = 36;
 
 /** Horizontal lock before open drag mutates progress (avoids stealing map pan). */
-export const ACCOUNT_REVEAL_EDGE_LOCK_PX = 12;
+export const ACCOUNT_REVEAL_EDGE_LOCK_PX = 10;
 
 /** Commit open when dragged this fraction of the open width. */
 export const ACCOUNT_REVEAL_OPEN_THRESHOLD = 0.35;

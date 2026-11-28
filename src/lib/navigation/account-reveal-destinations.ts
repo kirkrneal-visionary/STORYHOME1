@@ -101,6 +101,15 @@ export function buildAccountRevealDestinations(
     });
   }
 
+  links.push({
+    id: "home",
+    href: "/",
+    label: "Home",
+    active: isHome,
+    icon: Home,
+    cluster: "primary",
+  });
+
   if (isHome) {
     links.push(
       {

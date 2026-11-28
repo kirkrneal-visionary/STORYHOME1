@@ -289,8 +289,9 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
    * Capture phase claims the strip before SwipeBack; fails carefully:
    * - phone/tablet only (menu is xl:hidden; match Continuum <1024)
    * - seller routes skipped
-   * - no whole-screen pan steal: only ≤28px edge; lock after clear rightward intent
+   * - no whole-screen pan steal: only the edge lane; lock after clear rightward intent
    * - after lock, preventDefault so map pan does not fight the reveal
+   * - works from Home and anytime (edge lane uses touch-action:none)
    */
   useEffect(() => {
     const isPhoneChrome = () =>

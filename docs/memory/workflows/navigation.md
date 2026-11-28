@@ -23,10 +23,10 @@
 
 ## Account reveal (phone / iOS)
 
-- **Input:** avatar tap (logged-in) or menu tap (logged-out) in the overlay header; **or** left-edge swipe right (~28px exclusive strip) without tapping the avatar
-- **Motion:** whole main surface (header + page + floating controls + bottom dock) slides right as one unit (~80% width, ~0.3s spring). Left corners square→rounded; slight dim on the surface (no blur). Drag left or tap the exposed strip to close. Reduce Motion → instant.
-- **Edge open:** left-edge exclusive recognizer (capture). Does not steal map pan (locks only after clear rightward intent, then `preventDefault`) or Continuum swipe-back (sets `data-account-reveal="edge"` so SwipeBack yields). Seller routes skipped. Phone/tablet only (`<1024`).
-- **Menu:** one shared left drawer — profile/identity top; role-gated destinations as icon rows; Settings/support near bottom. Preserves prior federated drawer destinations. Does not invent features or dump Archie map/toolbox controls.
+- **Input:** avatar tap (logged-in) or menu tap (logged-out) in the overlay header; **or** left-edge swipe right (~36px exclusive strip with `touch-action: none` lane) without tapping the avatar — works from Home and anytime
+- **Motion:** whole main surface (header + page + floating controls + bottom dock) slides right as one unit (~80% width, ~0.3s spring). Surface is viewport-tall with internal scroll so the floating dock stays over the page (not buried in the footer). Left corners square→rounded; slight dim on the surface (no blur). Scrollbars hidden; natural scroll still works. Drag left or tap the exposed strip to close — no X control. Reduce Motion → instant.
+- **Edge open:** left-edge exclusive recognizer (capture) + gesture lane so Home page scroll cannot steal the strip. Does not steal map pan (locks only after clear rightward intent, then `preventDefault`) or Continuum swipe-back (sets `data-account-reveal="edge"` so SwipeBack yields). Seller routes skipped. Phone/tablet only (`<1024`).
+- **Menu:** one shared left drawer — profile/identity top; **Home** row always; role-gated destinations as icon rows; Settings/support near bottom. Preserves prior federated drawer destinations. Does not invent features or dump Archie map/toolbox controls.
 - **State:** main screen stays mounted (map/research preserved). Opening/closing alone does not navigate. Soft settle haptic only (no drag vibrate; no double sound+haptic). No new borders/trim.
 - **Tests:** `scripts/test-account-reveal.ts`
 - Desktop (`xl+`) keeps the top-bar links; reveal is `xl:hidden`.

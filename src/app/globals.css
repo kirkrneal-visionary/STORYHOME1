@@ -265,6 +265,10 @@ html[data-role="professional"] {
 }
 
 /* Account reveal — X-style left drawer; surface slides as one unit (no new borders/trim) */
+.story-account-reveal-root {
+  /* Keep document chrome from growing a body scrollbar beside the panel */
+  overscroll-behavior: none;
+}
 .story-account-reveal-menu {
   background: var(--env-0);
   color: var(--ink);
@@ -272,6 +276,19 @@ html[data-role="professional"] {
 .story-account-reveal-surface {
   /* Containing block for fixed header/dock so they slide with the page */
   isolation: isolate;
+  /* Natural scroll; hide the scrollbar gutter (Kirk) */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.story-account-reveal-surface::-webkit-scrollbar,
+.story-account-reveal-menu-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+.story-account-reveal-menu-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 /* "edge" is a pre-lock claim for SwipeBack gating — do not clip yet */
 html[data-account-reveal="open"] .story-account-reveal-surface,
