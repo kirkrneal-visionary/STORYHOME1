@@ -15,14 +15,18 @@ import { useMotionOptional } from "@/components/motion/MotionProvider";
 import { softSettleHaptic } from "@/lib/feedback/soft-haptic";
 import {
   ACCOUNT_REVEAL_EASE,
+  ACCOUNT_REVEAL_EDGE_LOCK_PX,
+  ACCOUNT_REVEAL_EDGE_OPEN_PX,
   ACCOUNT_REVEAL_OPEN_FRACTION,
   ACCOUNT_REVEAL_SETTLE_S,
   ACCOUNT_REVEAL_VERTICAL_CANCEL_PX,
   clamp01,
+  isAccountRevealEdgeStart,
   revealDimOpacity,
   revealRadiusPx,
   revealTranslatePx,
   shouldCloseReveal,
+  shouldOpenReveal,
 } from "@/lib/navigation/account-reveal";
 
 type AccountRevealContextValue = {
@@ -82,8 +86,12 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
   const lastSettled = useRef<0 | 1>(0);
   const pathRef = useRef(pathname);
 
-  // Drag tracking
+  // Drag tracking (close on open surface + left-edge open)
   const tracking = useRef(false);
+  /** "close" = drag open surface shut; "open" = left-edge exclusive open. */
+  const dragMode = useRef<"close" | "open" | null>(null);
+  const edgeClaimed = useRef(false);
+  const edgeLocked = useRef(false);
   const startX = useRef(0);
   const startY = useRef(0);
   const startProgress = useRef(0);
@@ -111,6 +119,9 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
       clearSettleTimer();
       animating.current = true;
       setDragging(false);
+      // Progress owns the html attr from here; drop any pre-lock "edge" claim.
+      edgeClaimed.current = false;
+      edgeLocked.current = false;
 
       if (reducedMotion) {
         setProgressBoth(target);
@@ -151,12 +162,16 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
     else openReveal();
   }, [closeReveal, openReveal]);
 
-  // Sync html data attr for CSS / SwipeBack gating
+  // Sync html data attr for CSS / SwipeBack gating.
+  // Edge claim may set "edge" before progress moves — don't wipe it.
   useEffect(() => {
     const root = document.documentElement;
     if (progress > 0.001) {
-      root.setAttribute("data-account-reveal", progress >= 0.999 ? "open" : "busy");
-    } else {
+      root.setAttribute(
+        "data-account-reveal",
+        progress >= 0.999 ? "open" : "busy",
+      );
+    } else if (!edgeClaimed.current) {
       root.removeAttribute("data-account-reveal");
     }
     return () => {
@@ -193,14 +208,23 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
     };
   }, [progress]);
 
+  const releaseEdgeClaim = useCallback(() => {
+    edgeClaimed.current = false;
+    edgeLocked.current = false;
+    if (progressRef.current <= 0.001) {
+      document.documentElement.removeAttribute("data-account-reveal");
+    }
+  }, []);
+
   const onTouchStart = useCallback(
     (e: React.TouchEvent) => {
+      // Close-drag only while open; left-edge open uses window capture listeners.
       if (progressRef.current < 0.05) return;
       if (e.touches.length !== 1) return;
       const t = e.touches[0];
       if (!t) return;
-      // Don't steal from interactive controls inside the menu (menu is outside surface).
       tracking.current = true;
+      dragMode.current = "close";
       startX.current = t.clientX;
       startY.current = t.clientY;
       startProgress.current = progressRef.current;
@@ -215,13 +239,14 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
 
   const onTouchMove = useCallback(
     (e: React.TouchEvent) => {
-      if (!tracking.current) return;
+      if (!tracking.current || dragMode.current !== "close") return;
       const t = e.touches[0];
       if (!t) return;
       const dx = t.clientX - startX.current;
       const dy = Math.abs(t.clientY - startY.current);
       if (dy > ACCOUNT_REVEAL_VERTICAL_CANCEL_PX && dy > Math.abs(dx)) {
         tracking.current = false;
+        dragMode.current = null;
         setDragging(false);
         settleTo(startProgress.current >= 0.5 ? 1 : 0);
         return;
@@ -243,8 +268,9 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
 
   const endDrag = useCallback(
     (e: React.TouchEvent) => {
-      if (!tracking.current) return;
+      if (!tracking.current || dragMode.current !== "close") return;
       tracking.current = false;
+      dragMode.current = null;
       const t = e.changedTouches[0];
       const dx = t ? t.clientX - startX.current : 0;
       const close = shouldCloseReveal({
@@ -257,6 +283,146 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
     },
     [settleTo],
   );
+
+  /**
+   * Left-edge exclusive swipe-to-open (X-style).
+   * Capture phase claims the strip before SwipeBack; fails carefully:
+   * - phone/tablet only (menu is xl:hidden; match Continuum <1024)
+   * - seller routes skipped
+   * - no whole-screen pan steal: only ≤28px edge; lock after clear rightward intent
+   * - after lock, preventDefault so map pan does not fight the reveal
+   */
+  useEffect(() => {
+    const isPhoneChrome = () =>
+      typeof window !== "undefined" && window.innerWidth < 1024;
+
+    const onEdgeStart = (e: TouchEvent) => {
+      if (tracking.current || animating.current) return;
+      if (progressRef.current > 0.05) return;
+      if (!isPhoneChrome()) return;
+      if (pathname.startsWith("/seller")) return;
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (!t || !isAccountRevealEdgeStart(t.clientX, ACCOUNT_REVEAL_EDGE_OPEN_PX)) {
+        return;
+      }
+
+      tracking.current = true;
+      dragMode.current = "open";
+      edgeClaimed.current = true;
+      edgeLocked.current = false;
+      startX.current = t.clientX;
+      startY.current = t.clientY;
+      startProgress.current = 0;
+      lastX.current = t.clientX;
+      lastT.current = performance.now();
+      velocity.current = 0;
+      clearSettleTimer();
+      animating.current = false;
+      // Gate SwipeBack immediately (before progress moves).
+      document.documentElement.setAttribute("data-account-reveal", "edge");
+    };
+
+    const onEdgeMove = (e: TouchEvent) => {
+      if (!tracking.current || dragMode.current !== "open") return;
+      const t = e.touches[0];
+      if (!t) return;
+      const dx = t.clientX - startX.current;
+      const dy = Math.abs(t.clientY - startY.current);
+
+      if (!edgeLocked.current) {
+        // Fail carefully: vertical / ambiguous → release so map / scroll keep the gesture.
+        if (dy > ACCOUNT_REVEAL_VERTICAL_CANCEL_PX && dy > Math.abs(dx)) {
+          tracking.current = false;
+          dragMode.current = null;
+          setDragging(false);
+          releaseEdgeClaim();
+          return;
+        }
+        if (dx < ACCOUNT_REVEAL_EDGE_LOCK_PX || Math.abs(dx) < dy) {
+          return;
+        }
+        edgeLocked.current = true;
+        setDragging(true);
+      }
+
+      // Locked: stop map pan / scroll from fighting the surface translate.
+      if (e.cancelable) e.preventDefault();
+
+      if (dy > ACCOUNT_REVEAL_VERTICAL_CANCEL_PX && dy > Math.abs(dx)) {
+        tracking.current = false;
+        dragMode.current = null;
+        setDragging(false);
+        settleTo(0);
+        releaseEdgeClaim();
+        return;
+      }
+
+      const now = performance.now();
+      const dt = Math.max(1, now - lastT.current);
+      velocity.current = (t.clientX - lastX.current) / dt;
+      lastX.current = t.clientX;
+      lastT.current = now;
+
+      const openPx = revealTranslatePx(1, viewportWidth());
+      const deltaProgress = openPx > 0 ? dx / openPx : 0;
+      setProgressBoth(clamp01(startProgress.current + deltaProgress));
+    };
+
+    const onEdgeEnd = (e: TouchEvent) => {
+      if (!tracking.current || dragMode.current !== "open") return;
+      tracking.current = false;
+      dragMode.current = null;
+      const locked = edgeLocked.current;
+      edgeLocked.current = false;
+
+      if (!locked) {
+        setDragging(false);
+        releaseEdgeClaim();
+        return;
+      }
+
+      const t = e.changedTouches[0];
+      const dx = t ? t.clientX - startX.current : 0;
+      const open = shouldOpenReveal({
+        progress: startProgress.current,
+        dx,
+        velocityPxPerMs: velocity.current,
+        viewportWidth: viewportWidth(),
+      });
+      settleTo(open ? 1 : 0);
+    };
+
+    window.addEventListener("touchstart", onEdgeStart, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("touchmove", onEdgeMove, {
+      capture: true,
+      passive: false,
+    });
+    window.addEventListener("touchend", onEdgeEnd, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("touchcancel", onEdgeEnd, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      window.removeEventListener("touchstart", onEdgeStart, true);
+      window.removeEventListener("touchmove", onEdgeMove, true);
+      window.removeEventListener("touchend", onEdgeEnd, true);
+      window.removeEventListener("touchcancel", onEdgeEnd, true);
+      releaseEdgeClaim();
+    };
+  }, [
+    clearSettleTimer,
+    pathname,
+    releaseEdgeClaim,
+    setProgressBoth,
+    settleTo,
+  ]);
 
   const surfaceHandlers = useMemo(
     () => ({

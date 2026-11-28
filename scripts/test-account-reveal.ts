@@ -8,14 +8,19 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ACCOUNT_REVEAL_DIM_OPACITY,
+  ACCOUNT_REVEAL_EDGE_LOCK_PX,
+  ACCOUNT_REVEAL_EDGE_OPEN_PX,
   ACCOUNT_REVEAL_OPEN_FRACTION,
+  ACCOUNT_REVEAL_OPEN_THRESHOLD,
   ACCOUNT_REVEAL_RADIUS_PX,
   ACCOUNT_REVEAL_SETTLE_S,
   clamp01,
+  isAccountRevealEdgeStart,
   revealDimOpacity,
   revealRadiusPx,
   revealTranslatePx,
   shouldCloseReveal,
+  shouldOpenReveal,
 } from "../src/lib/navigation/account-reveal.ts";
 
 const root = process.cwd();
@@ -57,6 +62,44 @@ assert.equal(
     progress: 1,
     dx: -20,
     velocityPxPerMs: -0.6,
+    viewportWidth: 390,
+  }),
+  true,
+);
+
+assert.equal(ACCOUNT_REVEAL_EDGE_OPEN_PX, 28);
+assert.ok(ACCOUNT_REVEAL_EDGE_LOCK_PX >= 8 && ACCOUNT_REVEAL_EDGE_LOCK_PX <= 20);
+assert.ok(
+  ACCOUNT_REVEAL_OPEN_THRESHOLD >= 0.25 && ACCOUNT_REVEAL_OPEN_THRESHOLD <= 0.5,
+);
+assert.equal(isAccountRevealEdgeStart(0), true);
+assert.equal(isAccountRevealEdgeStart(28), true);
+assert.equal(isAccountRevealEdgeStart(29), false);
+assert.equal(isAccountRevealEdgeStart(-1), false);
+
+assert.equal(
+  shouldOpenReveal({
+    progress: 0,
+    dx: 200,
+    velocityPxPerMs: 0,
+    viewportWidth: 390,
+  }),
+  true,
+);
+assert.equal(
+  shouldOpenReveal({
+    progress: 0,
+    dx: 20,
+    velocityPxPerMs: 0,
+    viewportWidth: 390,
+  }),
+  false,
+);
+assert.equal(
+  shouldOpenReveal({
+    progress: 0,
+    dx: 30,
+    velocityPxPerMs: 0.6,
     viewportWidth: 390,
   }),
   true,
@@ -107,6 +150,12 @@ const provider = read("src/components/nav/AccountRevealProvider.tsx");
 assert.match(provider, /softSettleHaptic/);
 assert.match(provider, /data-account-reveal/);
 assert.match(provider, /reducedMotion/);
+assert.match(provider, /isAccountRevealEdgeStart/);
+assert.match(provider, /shouldOpenReveal/);
+assert.match(provider, /ACCOUNT_REVEAL_EDGE_OPEN_PX/);
+assert.match(provider, /capture:\s*true/);
+assert.match(provider, /preventDefault/);
+assert.match(provider, /data-account-reveal", "edge"/);
 assert.doesNotMatch(provider, /playStorySound|data-story-sound/);
 
 const swipe = read("src/components/motion/SwipeBack.tsx");
@@ -115,7 +164,14 @@ assert.match(swipe, /data-account-reveal/);
 const css = read("src/app/globals.css");
 assert.match(css, /\.story-account-reveal-surface/);
 assert.match(css, /\.story-account-reveal-menu/);
-assert.match(css, /html\[data-account-reveal\] \.story-account-reveal-surface/);
+assert.match(
+  css,
+  /html\[data-account-reveal="open"\] \.story-account-reveal-surface/,
+);
+assert.match(
+  css,
+  /html\[data-account-reveal="busy"\] \.story-account-reveal-surface/,
+);
 
 const stub = read("src/components/nav/FederatedNavDrawer.tsx");
 assert.match(stub, /xl:hidden/);
