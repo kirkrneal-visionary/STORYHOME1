@@ -58,25 +58,19 @@ export const NAVIGATION_NETWORKS: Record<NetworkId, NetworkDefinition> = {
         label: "Research",
         match: "/portal/intelligence",
       },
-      /* R2 — Access desk is inside Research (mode=access). Corridors tab soft-hidden. */
+      {
+        id: "market-study",
+        href: archieHrefForModule("market-study"),
+        label: "Market Study",
+        match: "/portal/intelligence",
+      },
       {
         id: "prospects",
         href: archieHrefForModule("prospects"),
-        label: "Prospects",
+        label: "Prospect",
         match: "/portal/intelligence",
       },
-      {
-        id: "farms",
-        href: archieHrefForModule("farms"),
-        label: "Farms",
-        match: "/portal/intelligence",
-      },
-      {
-        id: "vault",
-        href: archieHrefForModule("vault"),
-        label: "Study Vault",
-        match: "/portal/intelligence",
-      },
+      /* Legacy farm/vault section query params redirect via archieMemory. */
     ],
   },
 };
@@ -105,15 +99,20 @@ export function isStoryProPath(pathname: string | null | undefined): boolean {
 
 /**
  * Archie subsection from the query string.
- * Access desk (`mode=access`) stays Research. Corridors is not a ribbon tab.
+ * Access desk (`mode=access`) stays Research. Legacy farm/vault → Market Study.
  */
 export function archieModuleFromSearch(
   section: string | null | undefined,
   mode?: string | null,
 ): ArchieModule {
-  if (section === "vault") return "vault";
+  if (
+    section === "market-study" ||
+    section === "vault" ||
+    section === "farms"
+  ) {
+    return "market-study";
+  }
   if (section === "prospects") return "prospects";
-  if (section === "farms") return "farms";
   if (section === "corridors") return "research";
   if (mode === "access") return "research";
   return "research";

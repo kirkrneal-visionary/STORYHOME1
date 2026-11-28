@@ -167,21 +167,27 @@ type ResearchProps = {
   researchMode?: ResearchModeId;
   onChangeResearchMode?: () => void;
   onRestoreResearchMode?: (mode: ResearchModeId) => void;
+  onOpenMarketStudy?: () => void;
+  /** @deprecated Use onOpenMarketStudy */
   onOpenVault?: () => void;
+  /** @deprecated Use onOpenMarketStudy */
   onOpenFarms?: () => void;
 };
 
 /**
- * SHI Research — map room + Research card. Market Frames live in the card.
- * Study Vault lives on its own submenu (not crammed here).
+ * Archie's Research — map room + Research card. Market Frames live in the card.
+ * Market Study is its own tile (not crammed here).
  */
 export function PropertyIntelligenceView({
   researchMode = "general",
   onChangeResearchMode,
   onRestoreResearchMode,
+  onOpenMarketStudy,
   onOpenVault,
   onOpenFarms,
 }: ResearchProps = {}) {
+  const openMarketStudy =
+    onOpenMarketStudy ?? onOpenVault ?? onOpenFarms;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -1809,31 +1815,10 @@ export function PropertyIntelligenceView({
             className="w-full rounded-lg px-3 py-2 text-left text-[12px] text-ink hover:bg-white/5"
             onClick={() => {
               setWorkspaceMenu(false);
-              setExpandedMap(false);
-              onChangeResearchMode?.();
+              openMarketStudy?.();
             }}
           >
-            Change research mode
-          </button>
-          <button
-            type="button"
-            className="w-full rounded-lg px-3 py-2 text-left text-[12px] text-ink hover:bg-white/5"
-            onClick={() => {
-              setWorkspaceMenu(false);
-              onOpenVault?.();
-            }}
-          >
-            Study Vault
-          </button>
-          <button
-            type="button"
-            className="w-full rounded-lg px-3 py-2 text-left text-[12px] text-ink hover:bg-white/5"
-            onClick={() => {
-              setWorkspaceMenu(false);
-              onOpenFarms?.();
-            }}
-          >
-            Farms
+            Market Study
           </button>
         </div>
       ) : null}
@@ -2054,7 +2039,7 @@ export function PropertyIntelligenceView({
                       onOpenProperty={(opts) => void openProperty(opts)}
                       onDiscoverPinsChange={setDiscoverPins}
                       onPortfolioRelated={setMatches}
-                      onOpenFarms={onOpenFarms}
+                      onOpenFarms={openMarketStudy}
                       savingProspect={savingProspect}
                       prospectMsg={prospectMsg}
                       onSaveProspect={() => {
@@ -2177,10 +2162,8 @@ export function PropertyIntelligenceView({
                     folders={folders}
                     onCreateFolder={createFolder}
                     onSaveActive={saveActiveFrame}
-                    onSaveAsFarm={saveActiveAsFarm}
                     saving={saving}
-                    onOpenVault={() => onOpenVault?.()}
-                    onOpenFarms={() => onOpenFarms?.()}
+                    onOpenMarketStudy={() => openMarketStudy?.()}
                   />
                   {launchFips && isLaunchCorridorFips(launchFips) ? (
                     <ShiResearchAccessDesk
@@ -2242,8 +2225,7 @@ export function PropertyIntelligenceView({
                     if (f?.boundary) mapRef.current?.fitBoundary(f.boundary);
                     setDestination("area");
                   }}
-                  onOpenVault={() => onOpenVault?.()}
-                  onOpenFarms={() => onOpenFarms?.()}
+                  onOpenMarketStudy={() => openMarketStudy?.()}
                 />
               ) : null}
 

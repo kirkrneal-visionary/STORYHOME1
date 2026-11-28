@@ -19,4 +19,4 @@ Before changing product behavior:
 
 **Live site:** only https://storyhome-1-eqmg.vercel.app. Ignore red Vercel on plain `storyhome-1`. A PR is Ready when `Vercel – storyhome-1-eqmg` is green.
 
-**Do not:** grant office from TREC; copy people between accounts; add billing; reset production; treat CAD as MLS or deeds; invent seller scores or history; collapse Farms and Study Vault; infer access from a tab or “View as buyer.”
+**Do not:** grant office from TREC; copy people between accounts; add billing; reset production; treat CAD as MLS or deeds; invent seller scores or history; re-split Market Study back into Farms + Study Vault destinations; invent new save backends; infer access from a tab or “View as buyer.”

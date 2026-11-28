@@ -33,7 +33,9 @@
 
 ## Archie modules
 
-Ribbon + account reveal Archie cluster + `?section=` / `?mode=`. Same tap rules. Last module is sessionStorage only.
+Tiles (not a scrolling Farms/Vault ribbon): **Research · Market Study · Prospect**. Account reveal Archie cluster + `?section=` / `?mode=`. Same tap rules. Last module is sessionStorage only for chrome active state.
+
+**Logo / dock Archie mark** always opens the Research map (`?researchMode=general`) — no research-mode stack. Old `?section=farms` / `?section=vault` redirect to Market Study.
 
 ## Header and viewport (Wave 2)
 
@@ -44,7 +46,7 @@ Ribbon + account reveal Archie cluster + `?section=` / `?mode=`. Same tap rules.
 - Draw map sits next to Filters with the same look (per Kirk). It opens a map in the Filters frame at the same size. One finger or the mouse draws a loop, two fingers zoom, Apply closes it. Search then puts the area in the results link (`area=`) and the results keep only listings inside it, with every filter still applied. The area belongs to the search (the link and this tab's search row), never saved data. City shortcuts ignore it. Detail → Back keeps it; a new search brings its own area or none. Test: `npm run test:home-draw-map`.
 - Homepage has no trim (per Kirk): no borders or rings on the search box, its pills and field, the Filters panel boxes, the cards and wells (`[data-home-page]`), or the county popup badge. Solid dark fills carry each box. Focus rings stay; the search field shows a thin gold ring while focused. Shared cards keep their borders on every other page.
 - No Motion button in the header and no animated-examples switch in the menu. The search box typing examples follow the device’s Reduce Motion setting (a still hint when it is on).
-- Research mode picker is padded under header + ribbon. Live map sheet still hides chrome.
+- Research mode stack removed. Live map sheet still hides chrome.
 - Dock `bottom` uses `max(safe-area, --story-vv-bottom)`. Keyboard and browser chrome move the dock. No one-phone offset.
 - Active tab comes from `primaryDockId` / `archieModuleFromSearch` only after the URL matches.
 
@@ -66,6 +68,7 @@ Ribbon + account reveal Archie cluster + `?section=` / `?mode=`. Same tap rules.
 
 - Navigate on pointer-down
 - Debounce, fake delay, or extreme z-index to “fix” misses
-- Collapse Farms into Vault
+- Reintroduce Farms / Study Vault as separate destinations (use Market Study)
+- Bring back the research-mode landing stack in front of the map
 - Cover the map dock by raising chrome over expanded map
 - Shrink site typography

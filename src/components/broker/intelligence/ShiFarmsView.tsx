@@ -48,14 +48,21 @@ const KIND_LABEL: Record<string, string> = {
 
 type Props = {
   onOpenOnMap?: (farm: ShiFarm, live?: ShiAreaAnalysis | null) => void;
+  /** When true, skip the standalone Farms intro (used inside Market Study). */
+  embedded?: boolean;
+  heading?: string;
 };
 
 /**
- * Farms — persistent territories + since-last-review change feed (SHI-4.1).
+ * Watched territories (legacy Farms) — since-last-review change feed (SHI-4.1).
  * Diffs are baseline vs live CAD — never claims deed dates.
  * Map snaps are visual only. Clicking the farm name still opens the review.
  */
-export function ShiFarmsView({ onOpenOnMap }: Props = {}) {
+export function ShiFarmsView({
+  onOpenOnMap,
+  embedded = false,
+  heading = "Your farms",
+}: Props = {}) {
   const router = useRouter();
   const [farms, setFarms] = useState<ShiFarm[]>([]);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
@@ -119,24 +126,29 @@ export function ShiFarmsView({ onOpenOnMap }: Props = {}) {
   const diff = detail?.diff ?? null;
 
   return (
-    <div className="space-y-5">
-      <div className="story-surface px-4 py-3">
-        <p className="text-sm text-[var(--muted)]">
-          Draw a market area in{" "}
-          <button
-            type="button"
-            className="font-semibold text-gold underline-offset-2 hover:underline"
-            onClick={() =>
-              router.replace("/portal/intelligence", { scroll: false })
-            }
-          >
-            Research
-          </button>
-          , analyze it, then choose{" "}
-          <span className="text-ink">Save as Farm</span>. Archie watches that
-          territory and shows what changed since your last review.
-        </p>
-      </div>
+    <div className="space-y-5" data-farms-view={embedded ? "embedded" : "solo"}>
+      {embedded ? null : (
+        <div className="story-surface px-4 py-3">
+          <p className="text-sm text-[var(--muted)]">
+            Draw a market area in{" "}
+            <button
+              type="button"
+              className="font-semibold text-gold underline-offset-2 hover:underline"
+              onClick={() =>
+                router.replace(
+                  "/portal/intelligence?researchMode=general",
+                  { scroll: false },
+                )
+              }
+            >
+              Research
+            </button>
+            , analyze it, then save as{" "}
+            <span className="text-ink">Market Study</span>. Earlier Farms still
+            open here with the same permissions.
+          </p>
+        </div>
+      )}
 
       {error ? (
         <div className="story-well flex flex-wrap items-center justify-between gap-2 px-3 py-2">
@@ -166,7 +178,7 @@ export function ShiFarmsView({ onOpenOnMap }: Props = {}) {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
         <section className="min-h-[28rem] story-surface">
           <div className="border-b border-hairline px-4 py-3">
-            <h3 className="text-sm font-bold text-ink">Your farms</h3>
+            <h3 className="text-sm font-bold text-ink">{heading}</h3>
             <p className="mt-0.5 text-xs text-[var(--muted)]">
               Saved territories — not CAD copies. Membership is recomputed from
               live county records. The photo opens the drawing. The name opens

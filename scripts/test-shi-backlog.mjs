@@ -41,7 +41,7 @@ function detectScanCap(rowCount, max = SHI_CAPS.maxParcelsPerAnalyze) {
 function formatShiVaultError(err) {
   const msg = err instanceof Error ? err.message : String(err ?? "");
   if (/shi_study_folders|schema cache/i.test(msg)) {
-    return "Study Vault is not set up";
+    return "Market Study is not set up";
   }
   return msg;
 }
@@ -67,7 +67,7 @@ assert.equal(detectScanCap(40).hitCap, false);
 // Vault error mapping
 assert.match(
   formatShiVaultError(new Error("Could not find the table 'public.shi_study_folders' in the schema cache")),
-  /Study Vault is not set up/,
+  /Market Study is not set up/,
 );
 
 // Folder move destination capacity

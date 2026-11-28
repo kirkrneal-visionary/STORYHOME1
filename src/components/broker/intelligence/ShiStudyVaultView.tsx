@@ -37,6 +37,10 @@ function money(n: number | null | undefined) {
 
 type Props = {
   onOpenInResearch: (frame: ShiSavedFrame) => void;
+  /** Product title — Market Study (default keeps legacy Study Vault copy for tests). */
+  productTitle?: string;
+  productBlurb?: string;
+  openLabel?: string;
 };
 
 type VaultDialog =
@@ -46,10 +50,15 @@ type VaultDialog =
   | { kind: "delete-frame"; frame: ShiSavedFrame };
 
 /**
- * Study Vault — Map Memory album of saved market frames.
+ * Market Study album (legacy Study Vault) — Map Memory of saved market frames.
  * Snap-first cards (not acronym tiles). Owner-only APIs.
  */
-export function ShiStudyVaultView({ onOpenInResearch }: Props) {
+export function ShiStudyVaultView({
+  onOpenInResearch,
+  productTitle = "Market Study",
+  productBlurb = "Saved frames with a map snapshot. Open any study back on the map to see the drawing.",
+  openLabel = "Open on map",
+}: Props) {
   const [countySource, setCountySource] = useState("");
   const [folders, setFolders] = useState<ShiStudyFolder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -209,10 +218,9 @@ export function ShiStudyVaultView({ onOpenInResearch }: Props) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h3 className="type-card-title text-ink">Study Vault</h3>
+          <h3 className="type-card-title text-ink">{productTitle}</h3>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            Your Map Memory album — each file is a snap of the market you drew.
-            Limit {SHI_CAPS.maxFoldersPerAgent} folders ·{" "}
+            {productBlurb} Limit {SHI_CAPS.maxFoldersPerAgent} folders ·{" "}
             {SHI_CAPS.maxFramesPerFolder} memories each.
           </p>
         </div>
@@ -296,7 +304,7 @@ export function ShiStudyVaultView({ onOpenInResearch }: Props) {
             </p>
           ) : folders.length === 0 ? (
             <p className="mt-6 text-sm text-[var(--muted)]">
-              No study folders yet. Save a Market Frame from Research, or create
+              No Market Study folders yet. Save a Market Frame from Research, or create
               one here.
             </p>
           ) : (
@@ -443,7 +451,7 @@ export function ShiStudyVaultView({ onOpenInResearch }: Props) {
                           className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-navy px-2 py-1.5 text-[11px] font-bold text-gold"
                         >
                           <MapPinned className="h-3.5 w-3.5" />
-                          Open in Research
+                          {openLabel}
                         </button>
                         <button
                           type="button"

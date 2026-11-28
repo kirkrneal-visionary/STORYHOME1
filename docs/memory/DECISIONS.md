@@ -8,7 +8,8 @@ Only material product/architecture choices. Not a transcript.
 | Standing | Archie is Story Pro only | Founder requirement | constitution, `requireStoryPro` |
 | Standing | TREC never grants office | Founder requirement | `purposeAfterTrecPromote` |
 | Standing | CAD is observation, not deeds/MLS | Honesty contract | `docs/PHASE-2-DATA-TRUTH.md` |
-| Standing | Farms ≠ Study Vault | Different jobs after the same draw | Founder 2026-09-15 |
+| Standing | Farms ≠ Study Vault (historical) | Different jobs after the same draw | Founder 2026-09-15 |
+| 2026-11-28 | Market Study replaces Farms + Study Vault destinations | Logo → map; one draw path; snap save; tiles Research · Market Study · Prospect; same backends | Founder GO / SHCS-51 |
 | 2026-09 | View as buyer is local clothes | Must not change DB privilege | Settings waves; `settings-preview.ts` |
 | 2026-09 | Settings Pro cards wait on email + authenticator | Founder rejected “open settings without 2FA is intentional” | PR 189–191 (superseded 2026-11-25) |
 | 2026-09-15 | Farm photos use existing `shi-studies` paths, no new SQL column | Avoid a founder SQL paste; old farms stay Photo pending | PR 192 |

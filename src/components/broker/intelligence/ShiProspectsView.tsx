@@ -66,18 +66,23 @@ function isSystemNote(body: string) {
 }
 
 type ProspectsProps = {
-  onOpenFarms?: () => void;
+  onOpenMarketStudy?: () => void;
   onOpenResearch?: () => void;
+  /** @deprecated Use onOpenMarketStudy */
+  onOpenFarms?: () => void;
 };
 
 /**
- * Prospects — Archie's Intelligence opportunity pipeline.
+ * Prospect — Archie's Intelligence opportunity pipeline.
  * Public parcel reference + private notes/status/tags. Never writes CAD.
+ * Archie module tiles (Research · Market Study · Prospect) live in the ribbon.
  */
 export function ShiProspectsView({
-  onOpenFarms,
+  onOpenMarketStudy,
   onOpenResearch,
+  onOpenFarms,
 }: ProspectsProps = {}) {
+  const openStudy = onOpenMarketStudy ?? onOpenFarms;
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -104,6 +109,7 @@ export function ShiProspectsView({
     params.set("source", p.source);
     if (p.countyFips) params.set("countyFips", p.countyFips);
     if (focusDiscover) params.set("focus", "discover");
+    params.set("researchMode", "general");
     router.replace(`/portal/intelligence?${params.toString()}`, {
       scroll: false,
     });
@@ -247,12 +253,55 @@ export function ShiProspectsView({
         onReloadDetail={() => reloadDetail(detail.id)}
         onResearch={() => goResearchProperty(detail)}
         onDiscover={() => goResearchProperty(detail, true)}
-        onOpenFarms={onOpenFarms}
+        onOpenMarketStudy={openStudy}
       />
     ) : null;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" data-archie-prospect>
+      <div
+        data-archie-prospect-tiles
+        className="grid grid-cols-3 gap-2"
+        role="navigation"
+        aria-label="Archie destinations"
+      >
+        {(
+          [
+            {
+              id: "research",
+              label: "Research",
+              onClick: () => onOpenResearch?.(),
+            },
+            {
+              id: "market-study",
+              label: "Market Study",
+              onClick: () => openStudy?.(),
+            },
+            {
+              id: "prospect",
+              label: "Prospect",
+              onClick: undefined,
+              active: true,
+            },
+          ] as const
+        ).map((tile) => (
+          <button
+            key={tile.id}
+            type="button"
+            data-archie-tile={tile.id}
+            disabled={"active" in tile && tile.active}
+            onClick={tile.onClick}
+            className={cn(
+              "inline-flex min-h-11 items-center justify-center rounded-xl px-2 text-center text-[11px] font-semibold sm:text-xs",
+              "active" in tile && tile.active
+                ? "bg-[color-mix(in_srgb,var(--gold)_16%,transparent)] text-gold"
+                : "bg-[color-mix(in_srgb,var(--paper)_6%,transparent)] text-ink hover:bg-[color-mix(in_srgb,var(--gold)_8%,transparent)]",
+            )}
+          >
+            {tile.label}
+          </button>
+        ))}
+      </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         {metricChips.map((chip) => (
           <SummaryChip
@@ -476,7 +525,7 @@ function ProspectDossier({
   onReloadDetail,
   onResearch,
   onDiscover,
-  onOpenFarms,
+  onOpenMarketStudy,
 }: {
   detail: ShiProspectDetail;
   busy: string;
@@ -491,7 +540,7 @@ function ProspectDossier({
   onReloadDetail: () => Promise<void>;
   onResearch: () => void;
   onDiscover: () => void;
-  onOpenFarms?: () => void;
+  onOpenMarketStudy?: () => void;
 }) {
   void onClose;
 
@@ -665,7 +714,7 @@ function ProspectDossier({
         </p>
         <p className="text-[10px] leading-relaxed text-[var(--muted)]">
           Stay in Archie&apos;s Intelligence loop — Research this parcel, run
-          Discover, or jump to Farms. No invented market odds here.
+          Discover, or open Market Study. No invented market odds here.
         </p>
         <div className="flex flex-col gap-2">
           <button
@@ -679,17 +728,17 @@ function ProspectDossier({
           <button
             type="button"
             onClick={onDiscover}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-hairline text-sm font-semibold text-ink"
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[var(--background)] text-sm font-semibold text-ink"
           >
             Open Discover
           </button>
-          {onOpenFarms ? (
+          {onOpenMarketStudy ? (
             <button
               type="button"
-              onClick={onOpenFarms}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-hairline text-sm font-semibold text-ink"
+              onClick={onOpenMarketStudy}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[var(--background)] text-sm font-semibold text-ink"
             >
-              Open Farms
+              Open Market Study
             </button>
           ) : null}
         </div>
