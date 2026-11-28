@@ -198,12 +198,23 @@ assert.match(nav, /xl:hidden/);
 
 const shell = read("src/components/nav/AccountRevealShell.tsx");
 assert.match(shell, /data-account-reveal-surface/);
+assert.match(shell, /data-account-reveal-scroll/);
 assert.match(shell, /data-account-reveal-dim/);
 assert.match(shell, /h-dvh/);
+assert.match(shell, /chrome/);
 assert.match(shell, /overflow-y-auto/);
 assert.match(shell, /AccountRevealMenu/);
 assert.doesNotMatch(shell, /data-account-reveal-edge/);
 assert.doesNotMatch(shell, /touchAction:\s*"none"/);
+/* Transform surface must not be the vertical scroll owner (fixed chrome bug). */
+assert.match(
+  shell,
+  /data-account-reveal-surface[\s\S]*?overflow-hidden[\s\S]*?data-account-reveal-scroll/,
+);
+
+const layoutShell = read("src/app/layout.tsx");
+assert.match(layoutShell, /AccountRevealShell\s+chrome=\{/);
+assert.match(layoutShell, /chrome=\{<GlobalNav\s*\/>\}/);
 
 const menu = read("src/components/nav/AccountRevealMenu.tsx");
 assert.match(menu, /buildAccountRevealDestinations/);

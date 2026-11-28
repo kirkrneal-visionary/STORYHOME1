@@ -11,20 +11,36 @@ import { AccountRevealMenu } from "@/components/nav/AccountRevealMenu";
  * Root container: menu under + main surface that slides as one unit
  * (header, page, floating controls, bottom dock).
  *
- * Scroll owner is the surface (viewport-tall). Fixed header/dock stay
- * anchored to that viewport so content scrolls behind the dock; the whole
- * surface still translates horizontally for the reveal. No gesture overlay —
- * open-start is handled by capture listeners (33% zone).
+ * Transform and scroll must be different nodes. A transform on the same
+ * element that scrolls makes `position: fixed` chrome ride with content
+ * (dock stuck over County Stories). Surface transforms for the reveal;
+ * an inner scroll pane owns vertical scroll; chrome stays a sibling so
+ * the dock stays glued to the surface bottom + safe-area / vv inset.
  */
-export function AccountRevealShell({ children }: { children: ReactNode }) {
+export function AccountRevealShell({
+  children,
+  chrome,
+}: {
+  children: ReactNode;
+  /** Overlay chrome (header + bottom dock) — outside the scroll pane. */
+  chrome?: ReactNode;
+}) {
   return (
     <AccountRevealProvider>
-      <AccountRevealShellInner>{children}</AccountRevealShellInner>
+      <AccountRevealShellInner chrome={chrome}>
+        {children}
+      </AccountRevealShellInner>
     </AccountRevealProvider>
   );
 }
 
-function AccountRevealShellInner({ children }: { children: ReactNode }) {
+function AccountRevealShellInner({
+  children,
+  chrome,
+}: {
+  children: ReactNode;
+  chrome?: ReactNode;
+}) {
   const {
     progress,
     open,
@@ -44,11 +60,18 @@ function AccountRevealShellInner({ children }: { children: ReactNode }) {
 
       <div
         data-account-reveal-surface
-        className="story-account-reveal-surface relative z-[50] h-dvh max-h-dvh w-full overflow-y-auto overscroll-y-contain bg-[var(--background)]"
+        className="story-account-reveal-surface relative z-[50] h-dvh max-h-dvh w-full overflow-hidden bg-[var(--background)]"
         style={surfaceStyle}
         {...surfaceHandlers}
       >
-        {children}
+        <div
+          data-account-reveal-scroll
+          className="story-account-reveal-scroll absolute inset-0 overflow-y-auto overscroll-y-contain"
+        >
+          {children}
+        </div>
+
+        {chrome}
 
         {/* Dim + tap-to-close on the exposed strip / covered content (no blur) */}
         {progress > 0.001 ? (

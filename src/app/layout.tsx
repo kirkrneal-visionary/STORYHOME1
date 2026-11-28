@@ -43,8 +43,7 @@ export default function RootLayout({
       </head>
       <body className="antialiased">
         <Providers>
-          <AccountRevealShell>
-            <GlobalNav />
+          <AccountRevealShell chrome={<GlobalNav />}>
             <AppShell>{children}</AppShell>
             <Footer />
           </AccountRevealShell>
