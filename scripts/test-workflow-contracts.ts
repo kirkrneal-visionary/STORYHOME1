@@ -54,7 +54,9 @@ const panel = read(
 );
 assert.doesNotMatch(panel, /Save \+ open Vault/);
 assert.doesNotMatch(panel, /onOpenVault\(\);/);
-assert.match(panel, /Study Vault →/);
+assert.match(panel, /Market Study/);
+assert.doesNotMatch(panel, /Save as Farm/);
+assert.doesNotMatch(panel, /Study Vault →/);
 
 const studies = read("src/lib/shi/studies.ts");
 assert.match(

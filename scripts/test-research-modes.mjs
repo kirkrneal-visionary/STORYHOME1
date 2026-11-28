@@ -58,15 +58,23 @@ assert.match(modes, /energy_rei/);
 const workspace = read(
   "src/components/broker/intelligence/ShiWorkspace.tsx",
 );
-assert.match(workspace, /ShiResearchModeSelector/);
+/* Mode stack retired — logo opens map; selector file may still exist unused. */
+assert.doesNotMatch(workspace, /ShiResearchModeSelector/);
+assert.doesNotMatch(workspace, /pickingMode/);
 assert.match(workspace, /researchMode/);
+assert.match(workspace, /ARCHIE_MAP_HREF|researchMode.*general/);
+assert.match(workspace, /market-study/);
 
 const view = read(
   "src/components/broker/intelligence/PropertyIntelligenceView.tsx",
 );
-assert.match(view, /data-multifamily-landing/);
-assert.match(view, /modeReviewFromRankedFacts/);
-assert.match(view, /lens: "mode"/);
+assert.match(view, /shiResearchModeReview|modeReview/);
+assert.match(view, /MultifamilyRead/);
+
+const banner = read(
+  "src/components/broker/intelligence/ShiResearchModeBanner.tsx",
+);
+assert.match(banner, /data-multifamily-landing/);
 
 const desk = read(
   "src/components/broker/intelligence/ShiResearchAccessDesk.tsx",

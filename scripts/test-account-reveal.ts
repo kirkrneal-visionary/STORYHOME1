@@ -239,8 +239,11 @@ assert.match(dest, /label: "Accessibility"/);
 assert.match(dest, /archie\.modules/);
 assert.doesNotMatch(dest, /Subscription|Creator Studio|Grok Bot/);
 const networks = read("src/lib/navigation/networks.ts");
-assert.match(networks, /Study Vault/);
-assert.match(networks, /id:\s*"vault"/);
+assert.match(networks, /Market Study/);
+assert.doesNotMatch(networks, /label: "Study Vault"/);
+assert.doesNotMatch(networks, /label: "Farms"/);
+assert.match(networks, /label: "Prospect"/);
+assert.match(networks, /id:\s*"market-study"/);
 
 const haptic = read("src/lib/feedback/soft-haptic.ts");
 assert.match(haptic, /softSettleHaptic/);

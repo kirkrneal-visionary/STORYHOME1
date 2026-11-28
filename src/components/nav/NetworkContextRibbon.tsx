@@ -13,8 +13,8 @@ import {
 import { cn } from "@/lib/utils";
 
 /**
- * Thin Archie context ribbon under the federated top bar.
- * ARCHIE'S INTELLIGENCE · Research · Study Vault — gold active states.
+ * Archie module tiles under the federated top bar.
+ * Research · Market Study · Prospect — no scrolling Farms/Vault ribbon.
  */
 export function NetworkContextRibbon() {
   const searchParams = useSearchParams();
@@ -30,10 +30,11 @@ export function NetworkContextRibbon() {
     <div
       role="navigation"
       aria-label={`${archie.label} modules`}
-      className="story-glass fixed top-[var(--story-safe-top)] left-0 z-40 flex w-full items-center border-b border-[color-mix(in_srgb,var(--gold)_28%,var(--glass-border))] px-3 motion-safe:animate-[archieRibbonIn_220ms_ease-out] md:px-6"
+      data-archie-module-tiles
+      className="story-glass fixed top-[var(--story-safe-top)] left-0 z-40 flex w-full items-center px-3 motion-safe:animate-[archieRibbonIn_220ms_ease-out] md:px-6"
       style={{ height: "var(--story-archie-ribbon-h)" }}
     >
-      <div className="mx-auto flex w-full max-w-[90rem] items-center gap-2 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] md:gap-3 [&::-webkit-scrollbar]:hidden">
+      <div className="mx-auto flex w-full max-w-[90rem] items-center gap-2 md:gap-3">
         <span className="shrink-0 font-mono text-[9px] font-bold tracking-[0.14em] text-gold uppercase sm:text-[10px] sm:tracking-[0.16em]">
           Archie&apos;s Intelligence
         </span>
@@ -41,7 +42,10 @@ export function NetworkContextRibbon() {
           aria-hidden
           className="hidden h-3.5 w-px shrink-0 bg-[color-mix(in_srgb,var(--gold)_35%,transparent)] sm:block"
         />
-        <div className="flex items-center gap-0.5 sm:gap-1">
+        <div
+          className="flex min-w-0 flex-1 items-center justify-end gap-1.5 sm:gap-2"
+          data-archie-tiles
+        >
           {archie.modules.map((mod) => {
             const id = (mod.id ?? "research") as ArchieModule;
             const active = isArchieModuleActive(id, section, mode);
@@ -51,20 +55,16 @@ export function NetworkContextRibbon() {
                 href={mod.href}
                 active={active}
                 onNavigate={() => onModuleClick(id)}
+                title={mod.label}
+                aria-label={mod.label}
                 className={cn(
-                  "relative inline-flex h-11 min-h-11 shrink-0 items-center rounded-md px-3 text-xs font-semibold tracking-wide transition-[color,background-color,transform] duration-200",
+                  "relative inline-flex h-11 min-h-11 min-w-0 shrink items-center justify-center rounded-lg px-2.5 text-[11px] font-semibold tracking-wide transition-[color,background-color,transform] duration-200 sm:px-3 sm:text-xs",
                   active
                     ? "bg-[color-mix(in_srgb,var(--gold)_16%,transparent)] text-gold"
-                    : "text-[var(--brand-word)]/75 hover:bg-[color-mix(in_srgb,var(--gold)_8%,transparent)] hover:text-gold",
+                    : "bg-[color-mix(in_srgb,var(--paper)_6%,transparent)] text-[var(--brand-word)]/75 hover:bg-[color-mix(in_srgb,var(--gold)_8%,transparent)] hover:text-gold",
                 )}
               >
                 {mod.label}
-                {active ? (
-                  <span
-                    aria-hidden
-                    className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-gold motion-safe:animate-[archieGoldRail_240ms_ease-out]"
-                  />
-                ) : null}
               </PrimaryNavLink>
             );
           })}

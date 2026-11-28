@@ -1,25 +1,23 @@
 "use client";
 
-import { FolderOpen, Landmark, MapPinned } from "lucide-react";
+import { FolderOpen, MapPinned } from "lucide-react";
 import type { ShiLocalFrame } from "@/lib/shi/types";
 import { cn } from "@/lib/utils";
 
 /**
- * Saved destination — existing Market Frames on this map + links to Farms / Study Vault.
+ * Saved destination — Market Frames on this map + link to Market Study.
  * No new backends.
  */
 export function ShiResearchSavedPanel({
   frames,
   activeFrameId,
   onSelectFrame,
-  onOpenVault,
-  onOpenFarms,
+  onOpenMarketStudy,
 }: {
   frames: ShiLocalFrame[];
   activeFrameId: string | null;
   onSelectFrame: (id: string) => void;
-  onOpenVault?: () => void;
-  onOpenFarms?: () => void;
+  onOpenMarketStudy?: () => void;
 }) {
   return (
     <section data-research-saved className="space-y-4">
@@ -28,8 +26,7 @@ export function ShiResearchSavedPanel({
           Market Frames
         </p>
         <p className="mt-1 text-[11px] text-[var(--muted)]">
-          Frames drawn on this map. Farms and Study Vault stay on their own
-          screens.
+          Frames drawn on this map. Saved studies live in Market Study.
         </p>
       </div>
 
@@ -78,21 +75,12 @@ export function ShiResearchSavedPanel({
       <div className="flex flex-col gap-2 pt-1">
         <button
           type="button"
-          data-saved-open-vault
-          onClick={() => onOpenVault?.()}
+          data-saved-open-market-study
+          onClick={() => onOpenMarketStudy?.()}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--background)] px-3 text-sm font-semibold text-[var(--paper)]"
         >
           <FolderOpen className="h-4 w-4 text-gold" />
-          Study Vault
-        </button>
-        <button
-          type="button"
-          data-saved-open-farms
-          onClick={() => onOpenFarms?.()}
-          className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--background)] px-3 text-sm font-semibold text-[var(--paper)]"
-        >
-          <Landmark className="h-4 w-4 text-gold" />
-          Farms
+          Market Study
         </button>
       </div>
     </section>

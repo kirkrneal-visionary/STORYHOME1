@@ -132,7 +132,13 @@ export function BrokerPortal({ initialTab }: BrokerPortalProps = {}) {
   }
 
   const inArchie = tab === "intelligence";
-  const liveWorkspace = inArchie && Boolean(searchParams.get("researchMode"));
+  const archieSection = searchParams.get("section");
+  const liveWorkspace =
+    inArchie &&
+    Boolean(searchParams.get("researchMode")) &&
+    (!archieSection ||
+      archieSection === "corridors" ||
+      archieSection === "research");
 
   return (
     <div

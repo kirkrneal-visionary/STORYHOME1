@@ -1,6 +1,6 @@
 /**
  * Hide raw map camera errors, keep saves if the snap fails,
- * and keep Save separate from Open Vault.
+ * and keep Save separate from Open Market Study.
  * Run: node --experimental-strip-types scripts/test-vault-snap-save.ts
  */
 import assert from "node:assert/strict";
@@ -62,7 +62,8 @@ const panel = read(
 assert.match(panel, /\{saving \|\| busy \? "Saving…" : "Save"\}/);
 assert.doesNotMatch(panel, /Save \+ open Vault/);
 assert.doesNotMatch(panel, /onOpenVault\(\);/);
-assert.match(panel, /onClick=\{onOpenVault\}/);
+assert.match(panel, /openStudy\?\.\(\)/);
+assert.match(panel, /Market Study →/);
 assert.match(panel, /formatShiVaultError\(analyzeError\)/);
 
 console.log("vault-snap-save: ok");

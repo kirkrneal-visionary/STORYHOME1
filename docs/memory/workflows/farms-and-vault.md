@@ -1,44 +1,40 @@
-# Contract — Farms and Study Vault
+# Contract — Market Study (was Farms + Study Vault)
 
 **Who / why:** Story Pro researching a drawn market.
 
-**Intended:** Same draw/analyze start. Then different jobs.
+**Intended (founder GO 2026-11-28):** One destination — **Market Study**. Save from Research with a map snapshot and a way back to the map to see the drawing. Farms and Study Vault are retired as separate destinations; old `?section=farms` / `?section=vault` links redirect to Market Study.
 
-- **Farms:** watch a territory; review CAD changes since last review; optional map photo; Open on map restores the drawing.
-- **Study Vault:** folders of studies + map photos; reopen into Research. Does not watch the county.
+**Do not invent backends.** Same tables and RLS:
 
-**Do not collapse these into one tab.**
+- Snapshot studies: `shi_study_folders` / `shi_market_frames` / `shi_frame_snapshots` (former Study Vault path)
+- Watched territories: `shi_farms` / `shi_farm_baselines` (former Farms — still listed under Market Study for existing rows)
 
 ## Preconditions
 
 - Story Pro session (`requireStoryPro`)
 - County selected; frame analyzed before save
 
-## Save Farm
+## Save Market Study
 
-- **Input:** name, county, boundary, camera, optional JPEG
-- **Source of truth:** `shi_farms` + `shi_farm_baselines`; photo path `shi-studies/{agent}/farms/{id}.jpg` (no thumbnail column)
-- **Durable:** farm row + baseline parcels
-- **Success:** farm exists; stay or go to Farms list
-- **Snap failure:** farm must still save (PR 193)
-- **Retry / duplicate:** creating again makes another farm (no unique name). **Observed.**
-- **Refresh:** list reload; old farms without a file show Photo pending — **defect for old rows, not a missing RLS paste**
-- **Tests:** `scripts/test-farm-map-memory.ts`, `test-shi-farms.mjs`, `test-vault-snap-save.ts` (snap must not cancel save), `test-wave-2-isolation.ts` (Pro B / office cannot read Pro A’s farm)
-- **Unverified:** live JPEG appearing after a founder save on eqmg
-
-## Save Vault
-
-- **Input:** name, folder, boundary, analysis, optional JPEG
-- **Source of truth:** `shi_study_folders` / `shi_market_frames` / `shi_frame_snapshots`
+- **Input:** name, folder, boundary, analysis, optional JPEG snap
+- **Source of truth:** `saveMarketFrame` → studies tables; photo optional in `shi-studies`
 - **Durable:** frame + snapshot; photo optional
 - **Success:** study remains after a new read; **Save stays on the map**
-- **Open Vault:** separate control (`Study Vault →`)
+- **Open Market Study:** separate control (`Market Study →`)
 - **Snap / storage failure:** study remains (`saveMarketFrame` does not delete the frame if upload fails)
-- **Reopen:** `queueOpenSavedFrame` + `loadSavedFrame` / `?openFrame=`
+- **Reopen:** `queueOpenSavedFrame` + `loadSavedFrame` / `?openFrame=` → Research map
 - **Tests:** `test-vault-snap-save.ts`, vault error formatter hides `LngLatLike`
-- **Unverified:** end-to-end Vault card photo on production for a new save
+- **Unverified:** end-to-end card photo on production for a new save
+
+## Legacy Farms (read / reopen only from Market Study)
+
+- **Source of truth:** `shi_farms` + `shi_farm_baselines`; photo path `shi-studies/{agent}/farms/{id}.jpg`
+- **Open on map:** `buildFarmHandoffFrame` + `queueOpenSavedFrame` + `?openFarm=`
+- **Tests:** `scripts/test-farm-map-memory.ts`, `test-shi-farms.mjs`, `test-wave-2-isolation.ts`
+- New UI no longer offers “Save as Farm”; existing farms keep permissions
 
 ## Related
 
-- Analyze: `POST /api/shi/area` — server recomputes parcels; never trust client totals. Wave 3 drops a late result if the county or drawing changed (`analyze-context.ts`). Save stays off until the shown analysis matches the active frame.
+- Analyze: `POST /api/shi/area` — server recomputes parcels; never trust client totals
 - Corridors handoff uses the same open-frame queue; do not rebuild Corridors
+- Archie chrome tiles: Research · Market Study · Prospect only

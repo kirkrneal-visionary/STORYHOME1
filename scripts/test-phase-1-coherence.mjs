@@ -50,7 +50,7 @@ assert.doesNotMatch(farms, /migration 0026/);
 
 const vaultErrors = read("src/lib/shi/vault-errors.ts");
 assert.doesNotMatch(vaultErrors, /0023_shi_market_frames|\.sql/);
-assert.match(vaultErrors, /Study Vault is not set up/);
+assert.match(vaultErrors, /Market Study is not set up/);
 
 const nearby = read(
   "src/components/broker/intelligence/ShiArchieIntelligencePanel.tsx",

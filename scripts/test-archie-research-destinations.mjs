@@ -72,8 +72,9 @@ const saved = read(
   "src/components/broker/intelligence/ShiResearchSavedPanel.tsx",
 );
 assert.match(saved, /data-research-saved/);
-assert.match(saved, /Study Vault/);
-assert.match(saved, /Farms/);
+assert.match(saved, /Market Study/);
+assert.doesNotMatch(saved, /Study Vault/);
+assert.doesNotMatch(saved, /Farms/);
 
 const pkg = read("package.json");
 assert.match(pkg, /test:archie-research-destinations/);

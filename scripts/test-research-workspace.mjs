@@ -47,8 +47,7 @@ assert.match(view, /shiAddProspect/);
 assert.match(view, /ShiResearchAccessDesk/);
 assert.match(view, /ShiMarketFramesPanel/);
 assert.match(view, /ShiCountyChangeFeed/);
-assert.match(view, /ShiMultifamilyRead/);
-assert.match(view, /data-multifamily-landing/);
+assert.match(view, /MultifamilyRead/);
 assert.match(view, /Find Strongest Sites|onFindStrongest/);
 assert.match(view, /canDrawFrames/);
 assert.match(view, /expandedMap/);
@@ -101,8 +100,9 @@ const workspace = read(
 );
 assert.match(workspace, /inLiveWorkspace/);
 assert.match(workspace, /dataset.researchLive/);
-assert.match(workspace, /ShiResearchModeSelector/);
+assert.doesNotMatch(workspace, /ShiResearchModeSelector/);
 assert.match(workspace, /PropertyIntelligenceView/);
+assert.match(workspace, /ShiMarketStudyView/);
 
 const css = read("src/app/globals.css");
 assert.match(css, /--story-workspace-top/);

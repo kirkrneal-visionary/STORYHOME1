@@ -45,6 +45,7 @@ export type ArchieModuleProp =
   | "research"
   | "corridors"
   | "prospects"
+  | "market-study"
   | "farms"
   | "vault";
 

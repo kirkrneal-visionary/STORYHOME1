@@ -59,9 +59,10 @@ const hook = read("src/hooks/useVisualViewportInset.ts");
 assert.match(hook, /visualViewport/);
 assert.doesNotMatch(hook, /34px|iPhone|100px/);
 
-const workspace = read("src/components/broker/intelligence/ShiWorkspace.tsx");
+/* Mode stack retired — Archie living inset under ribbon is on BrokerPortal. */
+const portal = read("src/components/broker/BrokerPortal.tsx");
 assert.match(
-  workspace,
+  portal,
   /story-safe-top\)\+var\(--story-archie-ribbon-h\)/,
 );
 

@@ -10,7 +10,6 @@ import {
 import maplibregl from "maplibre-gl";
 import type { FeatureCollection, Geometry } from "geojson";
 import {
-  Circle,
   Grid3x3,
   Hand,
   Layers,
@@ -20,7 +19,6 @@ import {
   Redo2,
   Route,
   Ruler,
-  Square,
   Undo2,
   Wrench,
   X,
@@ -2605,6 +2603,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                       <button
                         type="button"
                         data-map-tool="draw"
+                        data-map-draw-path="freehand"
                         onClick={() => {
                           if (!canDrawFrames) {
                             setDrawWarn(
@@ -2613,96 +2612,24 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                             return;
                           }
                           clearMeasure();
-                          if (!isDrawFamily(tool)) {
-                            clearFreehandDraft();
-                            clearBoxDraft();
-                            setTool("freehand");
-                          }
+                          clearFreehandDraft();
+                          clearBoxDraft();
+                          setTool("freehand");
                         }}
                         className={cn(
                           "story-map-tool",
-                          isDrawFamily(tool) && "story-map-tool-active",
+                          tool === "freehand" && "story-map-tool-active",
                           !canDrawFrames && "opacity-60",
                         )}
                         title={
                           canDrawFrames
-                            ? "Draw a market frame"
+                            ? "Draw Market Frame"
                             : "Pick a county first"
                         }
                       >
                         <PenTool className="h-3.5 w-3.5" />
                         <span className="hidden sm:inline">Draw</span>
                       </button>
-                      {isDrawFamily(tool) ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!canDrawFrames) {
-                                setDrawWarn(
-                                  "Pick a county before drawing market frames",
-                                );
-                                return;
-                              }
-                              clearFreehandDraft();
-                              clearBoxDraft();
-                              setTool("rectangle");
-                            }}
-                            className={cn(
-                              "story-map-tool",
-                              tool === "rectangle" && "story-map-tool-active",
-                            )}
-                            title="Draw a market box"
-                          >
-                            <Square className="h-3.5 w-3.5" />
-                            <span className="hidden sm:inline">Box</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!canDrawFrames) {
-                                setDrawWarn(
-                                  "Pick a county before drawing market frames",
-                                );
-                                return;
-                              }
-                              clearFreehandDraft();
-                              clearBoxDraft();
-                              setTool("freehand");
-                            }}
-                            className={cn(
-                              "story-map-tool",
-                              tool === "freehand" && "story-map-tool-active",
-                            )}
-                            title="Freehand loop"
-                          >
-                            <PenTool className="h-3.5 w-3.5" />
-                            <span className="hidden sm:inline">Freehand</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!canDrawFrames) {
-                                setDrawWarn(
-                                  "Pick a county before drawing market frames",
-                                );
-                                return;
-                              }
-                              clearFreehandDraft();
-                              clearBoxDraft();
-                              setTool("radius");
-                            }}
-                            className={cn(
-                              "story-map-tool",
-                              tool === "radius" && "story-map-tool-active",
-                            )}
-                            title="Radius frame"
-                          >
-                            <Circle className="h-3.5 w-3.5" />
-                            <span className="hidden sm:inline">Radius</span>
-                          </button>
-                        </>
-                      ) : null}
                       {onAccessTrafficToggle ? (
                         <button
                           type="button"
@@ -2721,24 +2648,6 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                         </button>
                       ) : null}
                     </>
-                  ) : null}
-                  {tool === "radius" ? (
-                    <label className="story-map-tool-muted inline-flex items-center gap-1 px-2 py-1">
-                      mi
-                      <input
-                        type="number"
-                        min={0.25}
-                        max={10}
-                        step={0.25}
-                        value={radiusMiles}
-                        onChange={(e) => {
-                          const n = Number(e.target.value);
-                          if (!Number.isFinite(n)) return;
-                          setRadiusMiles(Math.min(10, Math.max(0.25, n)));
-                        }}
-                        className="story-map-tool-input"
-                      />
-                    </label>
                   ) : null}
                   {tool === "measure" ? (
                     <>

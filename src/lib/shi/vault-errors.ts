@@ -19,7 +19,7 @@ function errorMessage(err: unknown): string {
   return "Unknown error";
 }
 
-/** User-facing Study Vault errors (never dump internal CAD keys). */
+/** User-facing Market Study errors (never dump internal CAD keys). */
 export function formatShiVaultError(err: unknown): string {
   if (err == null || err === "") return "";
   const msg = errorMessage(err);
@@ -31,7 +31,7 @@ export function formatShiVaultError(err: unknown): string {
       msg,
     )
   ) {
-    return "Study Vault is not set up on this account yet. Try again in a moment.";
+    return "Market Study is not set up on this account yet. Try again in a moment.";
   }
   if (/shi-studies|bucket|storage/i.test(msg)) {
     return "Map Memory photos could not be stored right now. Try saving again.";
@@ -39,5 +39,5 @@ export function formatShiVaultError(err: unknown): string {
   if (/Sign in|Story Pro|403|401/i.test(msg)) {
     return msg;
   }
-  return msg || "Study Vault request failed";
+  return msg || "Market Study request failed";
 }
