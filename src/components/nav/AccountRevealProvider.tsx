@@ -16,18 +16,20 @@ import { softSettleHaptic } from "@/lib/feedback/soft-haptic";
 import {
   ACCOUNT_REVEAL_EASE,
   ACCOUNT_REVEAL_EDGE_LOCK_PX,
-  ACCOUNT_REVEAL_EDGE_OPEN_PX,
+  ACCOUNT_REVEAL_NARROW_EDGE_PX,
   ACCOUNT_REVEAL_OPEN_FRACTION,
   ACCOUNT_REVEAL_SETTLE_S,
   ACCOUNT_REVEAL_VERTICAL_CANCEL_PX,
   clamp01,
-  isAccountRevealEdgeStart,
+  isAccountRevealConflictTarget,
+  isAccountRevealOpenStart,
   revealDimOpacity,
   revealRadiusPx,
   revealTranslatePx,
   shouldCloseReveal,
   shouldOpenReveal,
 } from "@/lib/navigation/account-reveal";
+import { routeDepth } from "@/lib/motion/routes";
 
 type AccountRevealContextValue = {
   open: boolean;
@@ -285,32 +287,42 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
   );
 
   /**
-   * Left-edge exclusive swipe-to-open (X-style).
-   * Capture phase claims the strip before SwipeBack; fails carefully:
-   * - phone/tablet only (menu is xl:hidden; match Continuum <1024)
-   * - seller routes skipped
-   * - no whole-screen pan steal: only the edge lane; lock after clear rightward intent
-   * - after lock, preventDefault so map pan does not fight the reveal
-   * - works from Home and anytime (edge lane uses touch-action:none)
+   * Swipe-open from the leftmost 33% of usable width (X-style).
+   * No blocking overlay — capture listeners only; taps + vertical scroll
+   * stay free until intentional horizontal lock, then preventDefault.
+   * Conflicts (map / carousel / draw / slider / Continuum back) win:
+   * ordinary pages get the wide start zone; conflicts use narrow edge.
    */
   useEffect(() => {
     const isPhoneChrome = () =>
       typeof window !== "undefined" && window.innerWidth < 1024;
 
-    const onEdgeStart = (e: TouchEvent) => {
+    const onOpenStart = (e: TouchEvent) => {
       if (tracking.current || animating.current) return;
       if (progressRef.current > 0.05) return;
       if (!isPhoneChrome()) return;
       if (pathname.startsWith("/seller")) return;
       if (e.touches.length !== 1) return;
       const t = e.touches[0];
-      if (!t || !isAccountRevealEdgeStart(t.clientX, ACCOUNT_REVEAL_EDGE_OPEN_PX)) {
+      if (!t) return;
+
+      const conflict = isAccountRevealConflictTarget(e.target);
+      const continuumEdgeOwns = routeDepth(pathname) > 1;
+      if (
+        !isAccountRevealOpenStart({
+          clientX: t.clientX,
+          viewportWidth: viewportWidth(),
+          conflict,
+          continuumEdgeOwns,
+          narrowEdgePx: ACCOUNT_REVEAL_NARROW_EDGE_PX,
+        })
+      ) {
         return;
       }
 
       tracking.current = true;
       dragMode.current = "open";
-      edgeClaimed.current = true;
+      edgeClaimed.current = false;
       edgeLocked.current = false;
       startX.current = t.clientX;
       startY.current = t.clientY;
@@ -320,11 +332,10 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
       velocity.current = 0;
       clearSettleTimer();
       animating.current = false;
-      // Gate SwipeBack immediately (before progress moves).
-      document.documentElement.setAttribute("data-account-reveal", "edge");
+      // Do not gate SwipeBack until horizontal lock — Continuum owns its edge.
     };
 
-    const onEdgeMove = (e: TouchEvent) => {
+    const onOpenMove = (e: TouchEvent) => {
       if (!tracking.current || dragMode.current !== "open") return;
       const t = e.touches[0];
       if (!t) return;
@@ -332,7 +343,7 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
       const dy = Math.abs(t.clientY - startY.current);
 
       if (!edgeLocked.current) {
-        // Fail carefully: vertical / ambiguous → release so map / scroll keep the gesture.
+        // Fail carefully: vertical / ambiguous → release so scroll / map keep the gesture.
         if (dy > ACCOUNT_REVEAL_VERTICAL_CANCEL_PX && dy > Math.abs(dx)) {
           tracking.current = false;
           dragMode.current = null;
@@ -340,14 +351,18 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
           releaseEdgeClaim();
           return;
         }
+        // Intentional horizontal before engage — finger must move right clearly.
         if (dx < ACCOUNT_REVEAL_EDGE_LOCK_PX || Math.abs(dx) < dy) {
           return;
         }
         edgeLocked.current = true;
+        edgeClaimed.current = true;
         setDragging(true);
+        // Gate SwipeBack only after lock (progress still 0 until setProgressBoth).
+        document.documentElement.setAttribute("data-account-reveal", "edge");
       }
 
-      // Locked: stop map pan / scroll from fighting the surface translate.
+      // Locked: stop scroll / map pan from fighting the surface translate.
       if (e.cancelable) e.preventDefault();
 
       if (dy > ACCOUNT_REVEAL_VERTICAL_CANCEL_PX && dy > Math.abs(dx)) {
@@ -370,7 +385,7 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
       setProgressBoth(clamp01(startProgress.current + deltaProgress));
     };
 
-    const onEdgeEnd = (e: TouchEvent) => {
+    const onOpenEnd = (e: TouchEvent) => {
       if (!tracking.current || dragMode.current !== "open") return;
       tracking.current = false;
       dragMode.current = null;
@@ -394,27 +409,27 @@ export function AccountRevealProvider({ children }: { children: ReactNode }) {
       settleTo(open ? 1 : 0);
     };
 
-    window.addEventListener("touchstart", onEdgeStart, {
+    window.addEventListener("touchstart", onOpenStart, {
       capture: true,
       passive: true,
     });
-    window.addEventListener("touchmove", onEdgeMove, {
+    window.addEventListener("touchmove", onOpenMove, {
       capture: true,
       passive: false,
     });
-    window.addEventListener("touchend", onEdgeEnd, {
+    window.addEventListener("touchend", onOpenEnd, {
       capture: true,
       passive: true,
     });
-    window.addEventListener("touchcancel", onEdgeEnd, {
+    window.addEventListener("touchcancel", onOpenEnd, {
       capture: true,
       passive: true,
     });
     return () => {
-      window.removeEventListener("touchstart", onEdgeStart, true);
-      window.removeEventListener("touchmove", onEdgeMove, true);
-      window.removeEventListener("touchend", onEdgeEnd, true);
-      window.removeEventListener("touchcancel", onEdgeEnd, true);
+      window.removeEventListener("touchstart", onOpenStart, true);
+      window.removeEventListener("touchmove", onOpenMove, true);
+      window.removeEventListener("touchend", onOpenEnd, true);
+      window.removeEventListener("touchcancel", onOpenEnd, true);
       releaseEdgeClaim();
     };
   }, [

@@ -301,6 +301,32 @@ html[data-account-reveal="busy"] .story-account-reveal-surface {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
+/* Avatar / menu trigger: no automatic blue focus/pressed outline on open.
+   Keyboard a11y keeps :focus-visible. */
+.story-account-reveal-trigger {
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
+}
+.story-account-reveal-trigger:focus {
+  outline: none;
+  box-shadow: none;
+}
+.story-account-reveal-trigger:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+.story-account-reveal-trigger[aria-expanded="true"] {
+  outline: none;
+  box-shadow: none;
+}
+.story-account-reveal-menu:focus {
+  outline: none;
+}
+.story-account-reveal-menu a:focus:not(:focus-visible),
+.story-account-reveal-menu button:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .story-account-reveal-surface {
     transition: none !important;

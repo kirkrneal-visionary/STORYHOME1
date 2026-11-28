@@ -29,14 +29,23 @@ export const ACCOUNT_REVEAL_VELOCITY_CLOSE = 0.45;
 export const ACCOUNT_REVEAL_VERTICAL_CANCEL_PX = 56;
 
 /**
- * Left-edge exclusive zone (px) for swipe-to-open.
- * Slightly wider than Continuum’s 28px so Home / tall pages stay reliable;
- * still edge-only so Research map pan is not stolen mid-canvas.
+ * Swipe-open start region = leftmost fraction of usable width.
+ * Start region only — not the open drawer width.
  */
-export const ACCOUNT_REVEAL_EDGE_OPEN_PX = 36;
+export const ACCOUNT_REVEAL_OPEN_START_FRACTION = 0.33;
 
-/** Horizontal lock before open drag mutates progress (avoids stealing map pan). */
-export const ACCOUNT_REVEAL_EDGE_LOCK_PX = 10;
+/**
+ * Narrow left strip used when the touch lands on a conflict surface
+ * (map / carousel / draw / slider) or when Continuum swipe-back owns the edge.
+ * Matches Continuum `edgeWidthPx`.
+ */
+export const ACCOUNT_REVEAL_NARROW_EDGE_PX = 28;
+
+/** @deprecated Prefer OPEN_START_FRACTION; kept as narrow-edge alias for armor. */
+export const ACCOUNT_REVEAL_EDGE_OPEN_PX = ACCOUNT_REVEAL_NARROW_EDGE_PX;
+
+/** Horizontal lock before open drag mutates progress (intentional swipe). */
+export const ACCOUNT_REVEAL_EDGE_LOCK_PX = 12;
 
 /** Commit open when dragged this fraction of the open width. */
 export const ACCOUNT_REVEAL_OPEN_THRESHOLD = 0.35;
@@ -68,6 +77,11 @@ export function clamp01(n: number): number {
   return n;
 }
 
+/** Usable-width px for the ordinary-page open-start region (33%). */
+export function accountRevealOpenStartPx(viewportWidth: number): number {
+  return Math.max(0, viewportWidth) * ACCOUNT_REVEAL_OPEN_START_FRACTION;
+}
+
 /**
  * After a drag on the open surface: stay open or close.
  * dx is finger delta (negative = drag left toward close).
@@ -88,7 +102,7 @@ export function shouldCloseReveal(opts: {
 }
 
 /**
- * After a left-edge drag while closed: open or snap shut.
+ * After a left-start drag while closed: open or snap shut.
  * dx is finger delta (positive = drag right toward open).
  */
 export function shouldOpenReveal(opts: {
@@ -106,10 +120,74 @@ export function shouldOpenReveal(opts: {
   return next >= ACCOUNT_REVEAL_OPEN_THRESHOLD;
 }
 
-/** True when the touch began in the left-edge open strip. */
+/**
+ * Maps, carousels, draw canvases, sliders — horizontal owners that beat
+ * the wide open-start zone. Use avatar or narrow edge instead.
+ */
+export function isAccountRevealConflictTarget(
+  target: EventTarget | null,
+): boolean {
+  // Armor runs in Node — avoid `instanceof Element` (DOM-only).
+  const maybe = target as unknown as { closest?: (sel: string) => unknown };
+  if (!target || typeof maybe.closest !== "function") {
+    return false;
+  }
+  const el = maybe as { closest: (sel: string) => unknown };
+  if (el.closest(".maplibregl-map, .mapboxgl-map, .leaflet-container")) {
+    return true;
+  }
+  if (
+    el.closest(
+      "[data-map-canvas], [data-shi-map], [data-marketplace-map], [data-draw-map], [data-draw-tool]",
+    )
+  ) {
+    return true;
+  }
+  if (el.closest('[role="slider"], input[type="range"]')) return true;
+  if (
+    el.closest(
+      "[data-horizontal-scroll], .keen-slider, .carousel, [data-county-stories-row]",
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a touch may begin an open-drag.
+ * Ordinary pages: leftmost 33% of usable width.
+ * Conflict surfaces / Continuum-back edge: narrow strip only (or avatar).
+ */
+export function isAccountRevealOpenStart(opts: {
+  clientX: number;
+  viewportWidth: number;
+  conflict: boolean;
+  /** Continuum swipe-back can own the leftmost narrow strip on deep routes. */
+  continuumEdgeOwns: boolean;
+  narrowEdgePx?: number;
+  startFraction?: number;
+}): boolean {
+  const { clientX, viewportWidth, conflict, continuumEdgeOwns } = opts;
+  if (clientX < 0) return false;
+  const narrow = opts.narrowEdgePx ?? ACCOUNT_REVEAL_NARROW_EDGE_PX;
+  const fraction = opts.startFraction ?? ACCOUNT_REVEAL_OPEN_START_FRACTION;
+  const widePx = Math.max(0, viewportWidth) * fraction;
+
+  if (conflict) {
+    return clientX <= narrow;
+  }
+  if (continuumEdgeOwns && clientX <= narrow) {
+    // Leave Continuum / iOS-back the exclusive left strip.
+    return false;
+  }
+  return clientX <= widePx;
+}
+
+/** @deprecated Use isAccountRevealOpenStart — kept for narrow-edge checks. */
 export function isAccountRevealEdgeStart(
   clientX: number,
-  edgePx: number = ACCOUNT_REVEAL_EDGE_OPEN_PX,
+  edgePx: number = ACCOUNT_REVEAL_NARROW_EDGE_PX,
 ): boolean {
   return clientX >= 0 && clientX <= edgePx;
 }
