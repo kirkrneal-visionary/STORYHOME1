@@ -45,8 +45,12 @@ assert.doesNotMatch(
   /aspect-\[4\/3\].*pt-\[var\(--story-header-h\)\]/,
 );
 
-const ribbon = read("src/components/nav/NetworkContextRibbon.tsx");
-assert.match(ribbon, /top-\[var\(--story-safe-top\)\]/);
+const globalNav = read("src/components/GlobalNav.tsx");
+assert.doesNotMatch(globalNav, /NetworkContextRibbon/);
+const tiles = read(
+  "src/components/broker/intelligence/ArchieModuleTiles.tsx",
+);
+assert.match(tiles, /data-archie-module-tiles/);
 
 const market = read("src/components/MarketplaceView.tsx");
 assert.match(market, /--story-safe-top/);

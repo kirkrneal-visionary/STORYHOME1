@@ -1,9 +1,9 @@
 /**
- * Archie simplification — Market Study + map entry + one draw path.
+ * Archie simplification — Market Study + map entry + one draw path + page tiles.
  * Run: node scripts/test-archie-market-study.mjs
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.cwd();
@@ -26,14 +26,29 @@ assert.match(networks, /label: "Prospect"/);
 assert.doesNotMatch(networks, /label: "Farms"/);
 assert.doesNotMatch(networks, /label: "Study Vault"/);
 
-const ribbon = read("src/components/nav/NetworkContextRibbon.tsx");
-assert.match(ribbon, /data-archie-module-tiles/);
-assert.doesNotMatch(ribbon, /overflow-x-auto/);
+/* Fixed Archie ribbon retired — page tiles only. */
+assert.equal(
+  existsSync(join(root, "src/components/nav/NetworkContextRibbon.tsx")),
+  false,
+);
+const globalNav = read("src/components/GlobalNav.tsx");
+assert.doesNotMatch(globalNav, /NetworkContextRibbon/);
+
+const tiles = read(
+  "src/components/broker/intelligence/ArchieModuleTiles.tsx",
+);
+assert.match(tiles, /data-archie-module-tiles/);
+assert.match(tiles, /Research/);
+assert.match(tiles, /Market Study/);
+assert.match(tiles, /Prospect/);
+assert.match(tiles, /min-h-11/);
+assert.doesNotMatch(tiles, /overflow-x-auto/);
 
 const workspace = read("src/components/broker/intelligence/ShiWorkspace.tsx");
 assert.doesNotMatch(workspace, /ShiResearchModeSelector/);
 assert.doesNotMatch(workspace, /pickingMode/);
 assert.match(workspace, /ShiMarketStudyView/);
+assert.match(workspace, /ArchieModuleTiles/);
 assert.match(workspace, /sec !== "farms"/);
 assert.match(workspace, /sec !== "vault"/);
 assert.match(workspace, /market-study/);
@@ -64,8 +79,7 @@ assert.doesNotMatch(map, /title="Radius frame"/);
 const prospects = read(
   "src/components/broker/intelligence/ShiProspectsView.tsx",
 );
-assert.match(prospects, /data-archie-prospect-tiles/);
-assert.match(prospects, /Market Study/);
-assert.match(prospects, /Prospect/);
+assert.doesNotMatch(prospects, /data-archie-prospect-tiles/);
+assert.match(prospects, /data-archie-prospect/);
 
 console.log("archie-market-study armor: ok");

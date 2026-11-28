@@ -37,4 +37,4 @@
 
 - Analyze: `POST /api/shi/area` — server recomputes parcels; never trust client totals
 - Corridors handoff uses the same open-frame queue; do not rebuild Corridors
-- Archie chrome tiles: Research · Market Study · Prospect only
+- Archie page tiles (Prospects + Market Study): Research · Market Study · Prospect only — no fixed ribbon

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { ArchieModuleTiles } from "@/components/broker/intelligence/ArchieModuleTiles";
 import { PropertyIntelligenceView } from "@/components/broker/intelligence/PropertyIntelligenceView";
 import { ShiMarketStudyView } from "@/components/broker/intelligence/ShiMarketStudyView";
 import { ShiProspectsView } from "@/components/broker/intelligence/ShiProspectsView";
@@ -11,6 +12,7 @@ import {
   canonicalizeArchieModule,
   parseArchieModule,
   writeLastArchieModule,
+  type ArchieChromeModule,
   type ArchieModule,
 } from "@/lib/navigation/archieMemory";
 import { track, type ArchieModuleProp } from "@/lib/analytics";
@@ -249,30 +251,38 @@ export function ShiWorkspace() {
     };
   }, [inLiveWorkspace]);
 
+  const chromeActive = chromeSection(section) as ArchieChromeModule;
+
   return (
     <div className={cn(!inLiveWorkspace && "space-y-5")}>
       {!inLiveWorkspace ? (
-      <header className="flex flex-wrap items-start gap-3">
-        <div className="story-surface flex h-12 w-12 items-center justify-center overflow-hidden rounded-[18px]">
-          <Image
-            src={SHI_PRODUCT.markSrc}
-            alt=""
-            width={48}
-            height={48}
-            className="h-full w-full object-cover"
-            priority
+        <>
+          <header className="flex flex-wrap items-start gap-3">
+            <div className="story-surface flex h-12 w-12 items-center justify-center overflow-hidden rounded-[18px]">
+              <Image
+                src={SHI_PRODUCT.markSrc}
+                alt=""
+                width={48}
+                height={48}
+                className="h-full w-full object-cover"
+                priority
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="font-mono text-[11px] font-bold tracking-[0.16em] text-gold uppercase">
+                {SHI_PRODUCT.fullName}
+              </p>
+              <h2 className="type-section text-ink">{copy.title}</h2>
+              <p className="mt-1 max-w-2xl text-sm text-[var(--muted)]">
+                {copy.blurb}
+              </p>
+            </div>
+          </header>
+          <ArchieModuleTiles
+            active={chromeActive}
+            onSelect={(id) => selectSection(id)}
           />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="font-mono text-[11px] font-bold tracking-[0.16em] text-gold uppercase">
-            {SHI_PRODUCT.fullName}
-          </p>
-          <h2 className="type-section text-ink">{copy.title}</h2>
-          <p className="mt-1 max-w-2xl text-sm text-[var(--muted)]">
-            {copy.blurb}
-          </p>
-        </div>
-      </header>
+        </>
       ) : null}
 
       <div className="relative">

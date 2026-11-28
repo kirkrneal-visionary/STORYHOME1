@@ -14,7 +14,7 @@ assert.match(portal, /story-chrome|story-overlay-header/);
 assert.match(portal, /--story-header-h|--story-safe-top/);
 assert.match(portal, /--story-bottom-clearance/);
 assert.doesNotMatch(portal, /: "pt-\[96px\]"/);
-assert.match(portal, /--story-archie-ribbon-h/); // Archie living inset — Phase F
+assert.match(portal, /--story-safe-top/); // Archie living inset — Phase F (ribbon retired)
 assert.doesNotMatch(portal, /pt-\[128px\]/);
 
 const settings = read("src/components/settings/SettingsView.tsx");

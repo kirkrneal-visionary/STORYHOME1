@@ -75,7 +75,7 @@ type ProspectsProps = {
 /**
  * Prospect — Archie's Intelligence opportunity pipeline.
  * Public parcel reference + private notes/status/tags. Never writes CAD.
- * Archie module tiles (Research · Market Study · Prospect) live in the ribbon.
+ * Module tiles (Research · Market Study · Prospect) live in ShiWorkspace.
  */
 export function ShiProspectsView({
   onOpenMarketStudy,
@@ -259,49 +259,6 @@ export function ShiProspectsView({
 
   return (
     <div className="space-y-5" data-archie-prospect>
-      <div
-        data-archie-prospect-tiles
-        className="grid grid-cols-3 gap-2"
-        role="navigation"
-        aria-label="Archie destinations"
-      >
-        {(
-          [
-            {
-              id: "research",
-              label: "Research",
-              onClick: () => onOpenResearch?.(),
-            },
-            {
-              id: "market-study",
-              label: "Market Study",
-              onClick: () => openStudy?.(),
-            },
-            {
-              id: "prospect",
-              label: "Prospect",
-              onClick: undefined,
-              active: true,
-            },
-          ] as const
-        ).map((tile) => (
-          <button
-            key={tile.id}
-            type="button"
-            data-archie-tile={tile.id}
-            disabled={"active" in tile && tile.active}
-            onClick={tile.onClick}
-            className={cn(
-              "inline-flex min-h-11 items-center justify-center rounded-xl px-2 text-center text-[11px] font-semibold sm:text-xs",
-              "active" in tile && tile.active
-                ? "bg-[color-mix(in_srgb,var(--gold)_16%,transparent)] text-gold"
-                : "bg-[color-mix(in_srgb,var(--paper)_6%,transparent)] text-ink hover:bg-[color-mix(in_srgb,var(--gold)_8%,transparent)]",
-            )}
-          >
-            {tile.label}
-          </button>
-        ))}
-      </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         {metricChips.map((chip) => (
           <SummaryChip

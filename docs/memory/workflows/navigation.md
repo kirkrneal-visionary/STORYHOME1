@@ -19,7 +19,7 @@
 - **Retry:** last tap wins. An older in-flight href must not look active
 - **Refresh:** dock stays mounted in root layout except seller
 - **Tests:** `scripts/test-nav-touch.ts`, `scripts/test-story-shell-nav.mjs`
-- **Intentional hide:** Research live + sheet layout (`html[data-research-live][data-workspace-layout="sheet"]`) hides dock, header, and Archie ribbon. Use the on-map workspace bar.
+- **Intentional hide:** Research live + sheet layout (`html[data-research-live][data-workspace-layout="sheet"]`) hides dock and header. Use the on-map workspace bar.
 
 ## Account reveal (phone / iOS)
 
@@ -33,7 +33,7 @@
 
 ## Archie modules
 
-Tiles (not a scrolling Farms/Vault ribbon): **Research · Market Study · Prospect**. Account reveal Archie cluster + `?section=` / `?mode=`. Same tap rules. Last module is sessionStorage only for chrome active state.
+No fixed Archie sub-menu / ribbon under the header. Page tiles on Prospects and Market Study: **Research · Market Study · Prospect** (`ArchieModuleTiles` in `ShiWorkspace`). Account reveal Archie cluster + `?section=` / `?mode=`. Same tap rules. Last module is sessionStorage only for chrome active state.
 
 **Logo / dock Archie mark** always opens the Research map (`?researchMode=general`) — no research-mode stack. Old `?section=farms` / `?section=vault` redirect to Market Study.
 
