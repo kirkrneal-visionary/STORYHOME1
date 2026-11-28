@@ -1,0 +1,59 @@
+# Story Home — native iOS (SwiftUI)
+
+Isolated native client. **Does not replace** the Capacitor shell on PR [#298](https://github.com/kirkrneal-visionary/STORYHOME1/pull/298) (`mobile/`, bundle `app.storyhome.mobile`). Keep Capacitor until this native app is verified on a real iPhone.
+
+## What this is
+
+Milestone 1 foundation:
+
+1. Supabase email/password sign-in (existing accounts)
+2. Secure session persist / refresh / sign-out (Keychain via supabase-swift)
+3. Tab navigation with independently preserved tab state
+4. Unified left reveal drawer
+5. Bottom dock viewport-anchored; content scrolls behind
+6. Drawer + bottom dock move as one surface
+7. Story Home colors / identity
+8. One Archie journey against the **real** backend: select parcel → inspect research → save Market Study → reopen study
+
+Not a `WKWebView` wrapper of the website.
+
+## Environment limitation
+
+This cloud Linux agent **cannot** run Xcode, sign, or install on an iPhone. Swift sources here are scaffolding. Proof of compile/sign/device behavior requires a Mac with Xcode (or the existing macOS GitHub Actions runners once a workflow is added for `native-ios/`).
+
+## Bundle identity
+
+| App | Bundle ID | Role |
+|---|---|---|
+| Capacitor shell (PR 298) | `app.storyhome.mobile` | Current TestFlight path — do not break |
+| This native scaffold | `app.storyhome.native` | Isolated M1 target |
+
+Before App Store cutover: decide whether native reclaims `app.storyhome.mobile` (same ASC record) or ships under `app.storyhome.native`. Audit signing, entitlements, Universal Links, and session cutover first. See the architecture audit in the Project store.
+
+## Open on a Mac
+
+1. Install [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+2. Copy `Config/Secrets.example.xcconfig` → `Config/Secrets.xcconfig` and fill public values only (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `API_BASE_URL`). Never put the service-role key here.
+3. From this folder: `xcodegen generate`
+4. Open `StoryHomeNative.xcodeproj`
+5. Add SPM packages if XcodeGen did not resolve them (see `project.yml`):
+   - [supabase-swift](https://github.com/supabase/supabase-swift)
+   - [maplibre-gl-native-distribution](https://github.com/maplibre/maplibre-gl-native-distribution)
+6. Select a physical iPhone or simulator → Run
+
+`API_BASE_URL` should be `https://www.storyhome.app` (same deployment as `storyhome-1-eqmg`).
+
+## Backend auth for native
+
+Website sessions stay cookie-based (`@supabase/ssr`). Native sends `Authorization: Bearer <access_token>`. `getServerSupabase` accepts either. Story Pro gates (`requireStoryPro`) and RLS stay server-enforced. No mocks for the Archie journey.
+
+## MapLibre Native
+
+Research map uses **MapLibre Native** first (not MapLibre GL JS in a web view). Parcel MVT: `{API_BASE_URL}/api/parcels/{z}/{x}/{y}`. Streets / imagery / DEM stay on Story Home launch-7 endpoints. Google satellite remains server-proxied (key never in the app). See the architecture audit for replacements and gaps.
+
+## Do not
+
+- Delete or break `mobile/` Capacitor until native is verified
+- Embed `SUPABASE_SERVICE_ROLE_KEY` or other server secrets
+- Silently enable gated-off features (billing, public Stories publish, DevPass, etc.)
+- Ask anyone to run npm for this folder — Swift/Xcode only

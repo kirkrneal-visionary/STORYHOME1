@@ -78,6 +78,7 @@
     "test:accounts-delete-hide-email": "node --experimental-strip-types scripts/test-accounts-delete-hide-email.ts",
     "test:password-rule": "node --experimental-strip-types scripts/test-password-rule.ts",
     "test:password-only-sign-in": "node --import ./scripts/story-ts-alias.mjs --experimental-strip-types scripts/test-password-only-sign-in.ts",
+    "test:native-bearer-auth": "node --experimental-strip-types scripts/test-native-bearer-auth.ts",
     "test:office-keep-story-pro": "node --experimental-strip-types scripts/test-office-keep-story-pro.ts",
     "test:login-signup-separate": "node --experimental-strip-types scripts/test-login-signup-separate.ts",
     "test:account-emails": "node --experimental-strip-types scripts/test-account-emails.ts",

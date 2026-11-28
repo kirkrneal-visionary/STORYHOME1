@@ -1,0 +1,80 @@
+{
+  "version": 8,
+  "name": "Story Home Launch7 M1",
+  "glyphs": "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
+  "sources": {
+    "launch7-streets": {
+      "type": "vector",
+      "tiles": [
+        "https://www.storyhome.app/api/map/launch7/streets/{z}/{x}/{y}"
+      ],
+      "minzoom": 0,
+      "maxzoom": 14,
+      "attribution": "© Story Home · OpenStreetMap"
+    },
+    "launch7-imagery": {
+      "type": "raster",
+      "tiles": [
+        "https://www.storyhome.app/api/map/launch7/imagery/{z}/{x}/{y}"
+      ],
+      "tileSize": 256,
+      "attribution": "© Story Home imagery pipeline"
+    },
+    "parcels": {
+      "type": "vector",
+      "tiles": [
+        "https://www.storyhome.app/api/parcels/{z}/{x}/{y}"
+      ],
+      "minzoom": 13,
+      "maxzoom": 16
+    }
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "background",
+      "paint": { "background-color": "#0b0d11" }
+    },
+    {
+      "id": "imagery",
+      "type": "raster",
+      "source": "launch7-imagery",
+      "minzoom": 0,
+      "maxzoom": 22
+    },
+    {
+      "id": "launch7-streets-road",
+      "type": "line",
+      "source": "launch7-streets",
+      "source-layer": "transportation",
+      "paint": {
+        "line-color": "#d7dde8",
+        "line-width": 1.25,
+        "line-opacity": 0.7
+      }
+    },
+    {
+      "id": "parcels-line",
+      "type": "line",
+      "source": "parcels",
+      "source-layer": "parcels",
+      "minzoom": 13,
+      "paint": {
+        "line-color": "#f5b71e",
+        "line-width": 1.15,
+        "line-opacity": 0.9
+      }
+    },
+    {
+      "id": "parcels-hit",
+      "type": "fill",
+      "source": "parcels",
+      "source-layer": "parcels",
+      "minzoom": 13,
+      "paint": {
+        "fill-color": "#f5b71e",
+        "fill-opacity": 0.01
+      }
+    }
+  ]
+}

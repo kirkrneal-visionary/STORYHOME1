@@ -37,6 +37,8 @@
   ],
   "exclude": [
     "node_modules",
+    "native-ios",
+    "mobile",
     "scripts/test-research-workspace-math.ts",
     "scripts/test-research-lidar.ts",
     "scripts/test-research-terrain.ts",
