@@ -151,9 +151,35 @@ export function ShiResearchBottomSheet({
         onPointerDown={onDragPointerDown}
       >
         <span className="h-1.5 w-12 rounded-full bg-[rgba(247,244,236,0.45)]" />
-        <span className="mt-1 font-mono text-[9px] font-bold tracking-[0.14em] text-gold uppercase">
-          {snap === "collapsed" ? "Research" : "Drag"}
-        </span>
+        <div className="mt-1 flex items-center gap-2">
+          <button
+            type="button"
+            data-sheet-collapse
+            className="font-mono text-[9px] font-bold tracking-[0.14em] text-gold uppercase"
+            aria-label="Collapse research panel"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSnap("collapsed");
+            }}
+          >
+            Collapse
+          </button>
+          <span className="font-mono text-[9px] font-bold tracking-[0.14em] text-[color-mix(in_srgb,var(--paper)_45%,transparent)] uppercase">
+            ·
+          </span>
+          <button
+            type="button"
+            data-sheet-expand
+            className="font-mono text-[9px] font-bold tracking-[0.14em] text-gold uppercase"
+            aria-label="Expand research panel"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSnap(snap === "full" ? "expanded" : snap === "expanded" ? "full" : "expanded");
+            }}
+          >
+            {snap === "collapsed" || snap === "peek" ? "Expand" : "Full"}
+          </button>
+        </div>
       </div>
       <div
         data-sheet-header

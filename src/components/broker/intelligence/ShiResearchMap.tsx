@@ -142,7 +142,6 @@ import {
   reliefFor3dApply,
 } from "@/lib/shi/research-map-paint";
 import type { ResearchModeId } from "@/lib/shi/research-modes";
-import { defaultMapToolGroup } from "@/lib/shi/research-workspace";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "mapbox-gl/dist/mapbox-gl.css";
 
@@ -303,6 +302,8 @@ type ShiResearchMapProps = {
   accessStations?: TrafficStation[];
   accessTrafficLoading?: boolean;
   researchMode?: ResearchModeId;
+  /** Hide Map/Tools/Locate when the research sheet is fully expanded. */
+  chromeHidden?: boolean;
 };
 
 function circleRing(center: LatLng, radiusMiles: number, steps = 64): number[][] {
@@ -386,6 +387,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       accessStations = [],
       accessTrafficLoading = false,
       researchMode = "general",
+      chromeHidden = false,
     },
     ref,
   ) {
@@ -416,12 +418,10 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
     const baseRef = useRef(base);
     baseRef.current = base;
     const [showParcels, setShowParcels] = useState(true);
-    const [openGroup, setOpenGroup] = useState<"terrain" | null>(() =>
-      defaultMapToolGroup(
-        typeof window === "undefined" ? 1200 : window.innerWidth,
-      ),
+    const [chromePanel, setChromePanel] = useState<"map" | "tools" | null>(
+      null,
     );
-    const [toolboxOpen, setToolboxOpen] = useState(false);
+    const [terrainExpanded, setTerrainExpanded] = useState(false);
     const [viewHeight, setViewHeight] = useState(RESEARCH_VIEW_HEIGHT_DEFAULT);
     const [parcelTerrain, setParcelTerrain] =
       useState<ResearchParcelTerrainStats | null>(null);
@@ -2177,7 +2177,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         data-map-land={landPainted ? "ready" : "loading"}
         data-map-sky={lidar3d ? "on" : "off"}
         data-map-engine={engine}
-        data-map-tools={openGroup ?? "closed"}
+        data-map-tools={chromePanel ?? "closed"}
         className={cn(
           "relative flex h-full w-full min-h-[240px] flex-col overflow-hidden story-surface",
           lidar3d && landPainted && "story-map-sky-on",
@@ -2233,713 +2233,779 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         ) : null}
 
         <div className="pointer-events-none absolute inset-0 z-10">
-          <div
-            data-map-basemap
-            className="pointer-events-auto absolute left-3 flex flex-wrap gap-1 story-glass rounded-[var(--radius-md)] p-1"
-          >
-            {RESEARCH_VIEW_SKINS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                data-map-view-skin={opt.id}
-                onClick={() => {
-                  setBase(opt.id);
-                  setLidarHybrid(
-                    opt.id === "imageryLabels" || opt.id === "satellite",
-                  );
-                }}
-                title={opt.label}
-                className={cn(
-                  "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
-                  base === opt.id && "story-map-tool-active",
-                )}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <div
-            data-map-bottom-chrome
-            className="pointer-events-none absolute inset-x-3 flex flex-col-reverse items-start gap-1.5"
-          >
+          {!chromeHidden ? (
             <div
-              data-map-draw-tools
-              className="pointer-events-auto flex max-w-[min(100%,40rem)] flex-wrap items-center gap-1.5 story-glass rounded-[var(--radius-md)] p-1"
+              data-map-bottom-chrome
+              data-map-chrome-dock
+              className="pointer-events-none absolute inset-x-3 flex flex-col items-stretch gap-1.5"
             >
-              <button
-                type="button"
-                data-map-toolbox
-                data-map-toolbox-open={toolboxOpen ? "yes" : "no"}
-                onClick={() => setToolboxOpen((v) => !v)}
-                className={cn(
-                  "story-map-tool",
-                  toolboxOpen && "story-map-tool-active",
-                )}
-                title="Toolbox — Hand, Measure, Draw"
-              >
-                <Wrench className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Toolbox</span>
-              </button>
-              {toolboxOpen ? (
-                <>
-                  <button
-                    type="button"
-                    data-map-tool="hand"
-                    onClick={() => {
-                      clearFreehandDraft();
-                      clearBoxDraft();
-                      clearMeasure();
-                      setDrawWarn("");
-                      setTool("pan");
-                    }}
-                    className={cn(
-                      "story-map-tool",
-                      tool === "pan" && "story-map-tool-active",
-                    )}
-                    title="Hand — pan and select"
-                  >
-                    <Hand className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Hand</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-map-tool="measure"
-                    onClick={() => {
-                      clearFreehandDraft();
-                      clearBoxDraft();
-                      setDrawWarn("");
-                      setTool("measure");
-                    }}
-                    className={cn(
-                      "story-map-tool",
-                      tool === "measure" && "story-map-tool-active",
-                    )}
-                    title="Measure distance and area"
-                  >
-                    <Ruler className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Measure</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-map-tool="draw"
-                    onClick={() => {
-                      if (!canDrawFrames) {
-                        setDrawWarn(
-                          "Pick a county before drawing market frames",
-                        );
-                        return;
-                      }
-                      clearMeasure();
-                      if (!isDrawFamily(tool)) {
-                        clearFreehandDraft();
-                        clearBoxDraft();
-                        setTool("freehand");
-                      }
-                    }}
-                    className={cn(
-                      "story-map-tool",
-                      isDrawFamily(tool) && "story-map-tool-active",
-                      !canDrawFrames && "opacity-60",
-                    )}
-                    title={
-                      canDrawFrames
-                        ? "Draw a market frame"
-                        : "Pick a county first"
-                    }
-                  >
-                    <PenTool className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Draw</span>
-                  </button>
-                  {isDrawFamily(tool) ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!canDrawFrames) {
-                            setDrawWarn(
-                              "Pick a county before drawing market frames",
-                            );
-                            return;
-                          }
-                          clearFreehandDraft();
-                          clearBoxDraft();
-                          setTool("rectangle");
-                        }}
-                        className={cn(
-                          "story-map-tool",
-                          tool === "rectangle" && "story-map-tool-active",
-                        )}
-                        title="Draw a market box"
-                      >
-                        <Square className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">Box</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!canDrawFrames) {
-                            setDrawWarn(
-                              "Pick a county before drawing market frames",
-                            );
-                            return;
-                          }
-                          clearFreehandDraft();
-                          clearBoxDraft();
-                          setTool("freehand");
-                        }}
-                        className={cn(
-                          "story-map-tool",
-                          tool === "freehand" && "story-map-tool-active",
-                        )}
-                        title="Freehand loop"
-                      >
-                        <PenTool className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">Freehand</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!canDrawFrames) {
-                            setDrawWarn(
-                              "Pick a county before drawing market frames",
-                            );
-                            return;
-                          }
-                          clearFreehandDraft();
-                          clearBoxDraft();
-                          setTool("radius");
-                        }}
-                        className={cn(
-                          "story-map-tool",
-                          tool === "radius" && "story-map-tool-active",
-                        )}
-                        title="Radius frame"
-                      >
-                        <Circle className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">Radius</span>
-                      </button>
-                    </>
-                  ) : null}
-                  {onAccessTrafficToggle ? (
-                    <button
-                      type="button"
-                      onClick={() => onAccessTrafficToggle()}
-                      className={cn(
-                        "story-map-tool",
-                        accessTrafficOn && "story-map-tool-active",
-                      )}
-                      title="Show planning traffic counts on this map (Access)"
-                      data-research-access-traffic-tool
-                    >
-                      <Route className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">
-                        {accessTrafficLoading ? "Traffic…" : "Traffic"}
-                      </span>
-                    </button>
-                  ) : null}
-                </>
-              ) : null}
-              {tool === "radius" ? (
-                <label className="story-map-tool-muted inline-flex items-center gap-1 px-2 py-1">
-                  mi
-                  <input
-                    type="number"
-                    min={0.25}
-                    max={10}
-                    step={0.25}
-                    value={radiusMiles}
-                    onChange={(e) => {
-                      const n = Number(e.target.value);
-                      if (!Number.isFinite(n)) return;
-                      setRadiusMiles(Math.min(10, Math.max(0.25, n)));
-                    }}
-                    className="story-map-tool-input"
-                  />
-                </label>
-              ) : null}
-              {tool === "measure" ? (
-                <>
-                  <label className="story-map-tool-muted inline-flex items-center gap-1 px-1.5 py-1">
-                    <span className="sr-only">Distance unit</span>
-                    <select
-                      data-map-measure-dist-unit
-                      value={distUnit}
-                      onChange={(e) =>
-                        setDistUnit(e.target.value as DistanceUnit)
-                      }
-                      title="Distance unit"
-                      className="story-map-tool-input max-w-[4.5rem]"
-                    >
-                      {RESEARCH_DIST_UNITS.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="story-map-tool-muted inline-flex items-center gap-1 px-1.5 py-1">
-                    <span className="sr-only">Area unit</span>
-                    <select
-                      data-map-measure-area-unit
-                      value={areaUnit}
-                      onChange={(e) =>
-                        setAreaUnit(e.target.value as AreaUnit)
-                      }
-                      title="Area unit"
-                      className="story-map-tool-input max-w-[5rem]"
-                    >
-                      {RESEARCH_AREA_UNITS.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {measurePoints.length >= 2 ? (
-                    <span
-                      data-map-measure-readout
-                      className="story-map-tool-muted max-w-[14rem] px-1.5 font-mono text-[10px] font-bold normal-case leading-snug"
-                    >
-                      {formatDistanceIn(
-                        pathLengthMeters(measurePoints),
-                        distUnit,
-                      )}
-                      {measureTip && measurePoints.length >= 1
-                        ? ` · live ${formatDistanceIn(
-                            pathLengthMeters([
-                              measurePoints[measurePoints.length - 1]!,
-                              measureTip,
-                            ]),
-                            distUnit,
-                          )}`
-                        : ""}
-                      {measurePoints.length >= 3
-                        ? ` · ${formatAreaIn(
-                            polygonAreaSqMeters(measurePoints),
-                            areaUnit,
-                          )}`
-                        : ""}
-                    </span>
-                  ) : null}
-                  <button
-                    type="button"
-                    data-map-measure-undo
-                    onClick={undoMeasurePoint}
-                    disabled={measurePoints.length === 0}
-                    className={cn(
-                      "story-map-tool",
-                      measurePoints.length === 0 && "opacity-40",
-                    )}
-                    title="Undo last point"
-                  >
-                    <Undo2 className="h-3.5 w-3.5" />
-                    <span className="sr-only">Undo</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-map-measure-redo
-                    onClick={redoMeasurePoint}
-                    disabled={measureRedoStack.length === 0}
-                    className={cn(
-                      "story-map-tool",
-                      measureRedoStack.length === 0 && "opacity-40",
-                    )}
-                    title="Redo point"
-                  >
-                    <Redo2 className="h-3.5 w-3.5" />
-                    <span className="sr-only">Redo</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-map-measure-clear
-                    onClick={() => clearMeasure()}
-                    disabled={
-                      measurePoints.length === 0 &&
-                      measureRedoStack.length === 0
-                    }
-                    className={cn(
-                      "story-map-tool",
-                      measurePoints.length === 0 &&
-                        measureRedoStack.length === 0 &&
-                        "opacity-40",
-                    )}
-                    title="Clear measure"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    <span className="sr-only">Clear</span>
-                  </button>
-                </>
-              ) : tool !== "pan" ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearFreehandDraft();
-                    clearBoxDraft();
-                    clearMeasure();
-                    setDrawWarn("");
-                    setTool("pan");
-                  }}
-                  className="story-map-tool"
-                  title="Cancel (Esc)"
+              {chromePanel === "map" ? (
+                <div
+                  data-map-panel="map"
+                  data-map-chrome-cluster
+                  className="pointer-events-auto story-glass max-h-[42vh] space-y-2 overflow-y-auto rounded-[var(--radius-md)] p-2"
                 >
-                  <X className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Cancel</span>
-                </button>
-              ) : null}
-              {activeFrameId ? (
-                <button
-                  type="button"
-                  onClick={removeActiveFrame}
-                  className="story-map-tool"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Remove</span>
-                </button>
-              ) : null}
-              {toolboxOpen || isDrawFamily(tool) ? (
-                <span className="story-map-tool-muted px-1">
-                  {frames.length}/{SHI_CAPS.maxFramesOnMap}
-                </span>
-              ) : null}
-            </div>
-
-            <p
-              data-map-hint
-              data-map-hint-kind={
-                drawWarn ? "warn" : tool !== "pan" ? "draw" : "idle"
-              }
-              className={cn(
-                "pointer-events-none inline-flex max-w-[min(92%,28rem)] items-center gap-1.5 rounded-lg px-2 py-1 font-mono text-[10px] font-bold uppercase",
-                drawWarn
-                  ? "bg-red-50/95 text-red-800"
-                  : "bg-[var(--paper,#f7f4ec)]/95 text-navy",
-              )}
-            >
-              <Layers className="h-3 w-3 shrink-0" />
-              {drawWarn
-                ? drawWarn
-                : tool === "measure"
-                  ? measurePoints.length === 0
-                    ? "Tap precise ends · undo/redo · X clears"
-                    : "Tap next point · undo/redo · X clears"
-                  : tool === "rectangle"
-                    ? boxDraftActive
-                      ? "Move to size · click second corner · Esc cancel"
-                      : "Click two corners — adds a new market frame"
-                    : tool === "radius"
-                      ? `Click center — ${radiusMiles}-mile radius · Esc cancel`
-                      : tool === "freehand"
-                        ? freehandHint === "closeable"
-                          ? "Near start — release to seal frame"
-                          : freehandHint === "drawing"
-                            ? "Draw a loop · return to start to snap-seal"
-                            : "Hold and draw · loop back to start to seal"
-                        : "Pan · click frame to select · click parcel for record"}
-            </p>
-          </div>
-
-          <div
-            data-map-layers
-            className="pointer-events-auto absolute right-3 flex flex-col items-end gap-1.5"
-          >
-            <div
-              data-map-lidar
-              data-map-terrain-world={lidar3d ? "yes" : "no"}
-              className="flex flex-col items-end gap-1.5"
-            >
-              <div
-                className="story-glass flex overflow-hidden rounded-lg p-0.5"
-                role="group"
-                aria-label="Terrain, view, parcels"
-                data-map-chrome-cluster
-              >
-                <button
-                  type="button"
-                  data-map-group-terrain
-                  onClick={() =>
-                    setOpenGroup((g) => (g === "terrain" ? null : "terrain"))
-                  }
-                  className={cn(
-                    "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
-                    openGroup === "terrain" && "story-map-tool-active",
-                  )}
-                >
-                  {RESEARCH_TERRAIN_COPY.terrain}
-                </button>
-                <button
-                  type="button"
-                  data-map-lidar-3d
-                  data-map-lidar-3d-on={lidar3d ? "yes" : "no"}
-                  data-map-mode="2d"
-                  title={RESEARCH_TERRAIN_COPY.threeDOff}
-                  onClick={() => setLidar3d(false)}
-                  className={cn(
-                    "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
-                    !lidar3d && "story-map-tool-active",
-                  )}
-                  data-story-sound="select"
-                >
-                  2D
-                </button>
-                <button
-                  type="button"
-                  data-map-mode="3d"
-                  title={RESEARCH_TERRAIN_COPY.threeDOn}
-                  onClick={() => setLidar3d(true)}
-                  className={cn(
-                    "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
-                    lidar3d && "story-map-tool-active",
-                  )}
-                  data-story-sound="select"
-                >
-                  3D
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowParcels((v) => !v)}
-                  className={cn(
-                    "story-map-tool inline-flex items-center gap-1",
-                    showParcels && "story-map-tool-active",
-                  )}
-                >
-                  <Grid3x3 className="h-3.5 w-3.5" />
-                  Parcels
-                </button>
-              </div>
-
-              {openGroup === "terrain" ? (
-                <>
-                  <div className="story-glass flex overflow-hidden rounded-lg p-0.5">
-                    <button
-                      type="button"
-                      data-map-lidar-toggle
-                      data-map-lidar-on={lidarOn ? "yes" : "no"}
-                      title={RESEARCH_LIDAR_COPY.title}
-                      onClick={() => {
-                        setLidarOn((on) => {
-                          if (on) {
-                            const prev = baseBeforeLidarRef.current;
-                            baseBeforeLidarRef.current = null;
-                            if (prev && !isPhotoSkin(base)) setBase(prev);
-                            setLidarPinFt(null);
-                            return false;
-                          }
-                          if (!isPhotoSkin(base) && !lidar3d) {
-                            baseBeforeLidarRef.current = base;
-                            setBase(researchLidarCanvasBase(base, false, lidar3d));
-                          }
-                          return true;
-                        });
-                      }}
-                      className={cn(
-                        "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
-                        lidarOn && "story-map-tool-active",
-                      )}
-                    >
-                      <Mountain className="h-3.5 w-3.5" />
-                      LiDAR
-                    </button>
-                  </div>
-                  {lidar3d ? (
-                    <>
-                      <label
-                        data-map-lidar-elev
-                        data-map-relief
-                        className="flex w-[11rem] flex-col items-end gap-0.5 rounded-md bg-[var(--paper,#f7f4ec)]/95 px-2 py-1"
-                      >
-                        <span className="font-mono text-[9px] font-bold text-navy/80">
-                          {RESEARCH_TERRAIN_COPY.relief}
-                        </span>
-                        <input
-                          type="range"
-                          min={RESEARCH_LIDAR_ELEV_MIN}
-                          max={RESEARCH_LIDAR_ELEV_MAX}
-                          step={0.05}
-                          value={lidarElev}
-                          aria-label={RESEARCH_TERRAIN_COPY.relief}
-                          onChange={(e) =>
-                            setLidarElev(Number(e.target.value))
-                          }
-                          className="w-full accent-navy"
-                        />
-                        <span className="font-mono text-[8px] text-navy/70">
-                          {RESEARCH_TERRAIN_COPY.reliefHint}
-                        </span>
-                      </label>
-                      <label
-                        data-map-view-height
-                        className="flex w-[11rem] flex-col items-end gap-0.5 rounded-md bg-[var(--paper,#f7f4ec)]/95 px-2 py-1"
-                      >
-                        <span className="font-mono text-[9px] font-bold text-navy/80">
-                          {RESEARCH_TERRAIN_COPY.viewHeight}
-                        </span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={1}
-                          step={0.02}
-                          value={viewHeight}
-                          aria-label={RESEARCH_TERRAIN_COPY.viewHeight}
-                          onChange={(e) =>
-                            setViewHeight(Number(e.target.value))
-                          }
-                          className="w-full accent-navy"
-                        />
-                        <span className="font-mono text-[8px] text-navy/70">
-                          {RESEARCH_TERRAIN_COPY.viewHeightHint}
-                        </span>
-                      </label>
-                    </>
-                  ) : null}
-                  <div className="story-glass flex overflow-hidden rounded-lg p-0.5">
-                    <button
-                      type="button"
-                      data-map-lidar-contours={lidarContours ? "yes" : "no"}
-                      title={RESEARCH_LIDAR_COPY.contours.title}
-                      onClick={() => setLidarContours((v) => !v)}
-                      className={cn(
-                        "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
-                        lidarContours && "story-map-tool-active",
-                      )}
-                    >
-                      {RESEARCH_LIDAR_COPY.contours.short}
-                    </button>
-                  </div>
+                  <p className="px-1 font-mono text-[9px] font-bold tracking-[0.14em] text-gold uppercase">
+                    Map style
+                  </p>
                   <div
-                    data-map-lidar-products
-                    className="story-glass flex overflow-hidden rounded-lg p-0.5"
+                    data-map-basemap
+                    className="relative flex flex-wrap gap-1"
                     role="group"
-                    aria-label="Slope and aspect"
+                    aria-label="Map style — exclusive"
                   >
-                    {RESEARCH_LIDAR_READS.map((id) => (
+                    {RESEARCH_VIEW_SKINS.map((opt) => (
                       <button
-                        key={id}
+                        key={opt.id}
                         type="button"
-                        data-map-lidar-product={id}
-                        title={
-                          id === "aspect"
-                            ? RESEARCH_TERRAIN_COPY.aspectHint
-                            : RESEARCH_LIDAR_COPY.products[id].title
-                        }
-                        onClick={() =>
-                          setLidarRead((v) => (v === id ? null : id))
-                        }
+                        data-map-view-skin={opt.id}
+                        onClick={() => {
+                          setBase(opt.id);
+                          setLidarHybrid(
+                            opt.id === "imageryLabels" || opt.id === "satellite",
+                          );
+                        }}
+                        title={opt.label}
                         className={cn(
                           "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
-                          lidarRead === id && "story-map-tool-active",
+                          base === opt.id && "story-map-tool-active",
                         )}
                       >
-                        {id === "aspect"
-                          ? RESEARCH_TERRAIN_COPY.aspect
-                          : RESEARCH_LIDAR_COPY.products[id].short}
+                        {opt.label}
                       </button>
                     ))}
                   </div>
-                </>
-              ) : null}
-
-              <button
-                type="button"
-                data-map-lidar-hybrid
-                data-map-lidar-hybrid-on={
-                  base === "imageryLabels" ? "yes" : "no"
-                }
-                hidden
-                aria-hidden
-                tabIndex={-1}
-                title={RESEARCH_LIDAR_COPY.hybrid.title}
-                onClick={() => setBase("imageryLabels")}
-              >
-                {RESEARCH_LIDAR_COPY.hybrid.short}
-              </button>
-
-              <p
-                data-map-lidar-read
-                hidden={openGroup !== "terrain"}
-                className="max-w-[11rem] rounded-md bg-[var(--paper,#f7f4ec)]/95 px-2 py-1 text-right font-mono text-[10px] font-bold text-navy"
-              >
-                {lidarPinFt != null
-                  ? `${RESEARCH_TERRAIN_COPY.tapPoint} ${lidarPinFt.toFixed(0)} ft`
-                  : lidarElevFt != null
-                    ? `${lidarElevFt.toFixed(0)} ft · ${RESEARCH_TERRAIN_COPY.source}`
-                    : RESEARCH_TERRAIN_COPY.honesty}
-              </p>
-              {parcelTerrain && openGroup === "terrain" ? (
-                <div
-                  data-map-parcel-terrain
-                  className="flex w-[12rem] flex-col items-end gap-0.5 rounded-md bg-[var(--paper,#f7f4ec)]/95 px-2 py-1.5"
-                >
-                  <p className="font-mono text-[9px] font-extrabold uppercase text-navy">
-                    Terrain
+                  <p className="px-1 pt-1 font-mono text-[9px] font-bold tracking-[0.14em] text-gold uppercase">
+                    Overlays
                   </p>
-                  <p className="text-right font-mono text-[10px] font-bold text-navy">
-                    {parcelTerrain.minFt.toFixed(0)}–{parcelTerrain.maxFt.toFixed(0)} ft
-                  </p>
-                  <p className="text-right font-mono text-[9px] text-navy/80">
-                    Relief {parcelTerrain.reliefFt.toFixed(0)} ft
-                  </p>
-                  <p className="text-right font-mono text-[8px] text-navy/70">
-                    0–5 {formatSlopeBandPct(parcelTerrain.slopeBands["0_5"])} · 5–10{" "}
-                    {formatSlopeBandPct(parcelTerrain.slopeBands["5_10"])}
-                  </p>
-                  <p className="text-right font-mono text-[8px] leading-snug text-navy/80">
-                    {parcelTerrain.archieRead}
-                  </p>
+                  <div
+                    data-map-layers
+                    className="relative flex flex-wrap items-center gap-1"
+                  >
+                    <div
+                      data-map-lidar
+                      data-map-terrain-world={lidar3d ? "yes" : "no"}
+                      className="flex flex-wrap items-center gap-1"
+                    >
+                      <button
+                        type="button"
+                        data-map-group-terrain
+                        onClick={() => setTerrainExpanded((v) => !v)}
+                        className={cn(
+                          "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
+                          terrainExpanded && "story-map-tool-active",
+                        )}
+                      >
+                        {RESEARCH_TERRAIN_COPY.terrain}
+                      </button>
+                      <div
+                        className="story-glass flex overflow-hidden rounded-lg p-0.5"
+                        role="group"
+                        aria-label="2D or 3D"
+                      >
+                        <button
+                          type="button"
+                          data-map-lidar-3d
+                          data-map-lidar-3d-on={lidar3d ? "yes" : "no"}
+                          data-map-mode="2d"
+                          title={RESEARCH_TERRAIN_COPY.threeDOff}
+                          onClick={() => setLidar3d(false)}
+                          className={cn(
+                            "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
+                            !lidar3d && "story-map-tool-active",
+                          )}
+                          data-story-sound="select"
+                        >
+                          2D
+                        </button>
+                        <button
+                          type="button"
+                          data-map-mode="3d"
+                          title={RESEARCH_TERRAIN_COPY.threeDOn}
+                          onClick={() => setLidar3d(true)}
+                          className={cn(
+                            "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
+                            lidar3d && "story-map-tool-active",
+                          )}
+                          data-story-sound="select"
+                        >
+                          3D
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowParcels((v) => !v)}
+                        className={cn(
+                          "story-map-tool inline-flex items-center gap-1",
+                          showParcels && "story-map-tool-active",
+                        )}
+                      >
+                        <Grid3x3 className="h-3.5 w-3.5" />
+                        Parcels
+                      </button>
+                    </div>
+                  </div>
+                  {terrainExpanded ? (
+                    <div className="space-y-1.5 border-t border-[color-mix(in_srgb,var(--paper)_10%,transparent)] pt-2">
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          data-map-lidar-toggle
+                          data-map-lidar-on={lidarOn ? "yes" : "no"}
+                          title={RESEARCH_LIDAR_COPY.title}
+                          onClick={() => {
+                            setLidarOn((on) => {
+                              if (on) {
+                                const prev = baseBeforeLidarRef.current;
+                                baseBeforeLidarRef.current = null;
+                                if (prev && !isPhotoSkin(base)) setBase(prev);
+                                setLidarPinFt(null);
+                                return false;
+                              }
+                              if (!isPhotoSkin(base) && !lidar3d) {
+                                baseBeforeLidarRef.current = base;
+                                setBase(
+                                  researchLidarCanvasBase(base, false, lidar3d),
+                                );
+                              }
+                              return true;
+                            });
+                          }}
+                          className={cn(
+                            "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
+                            lidarOn && "story-map-tool-active",
+                          )}
+                        >
+                          <Mountain className="h-3.5 w-3.5" />
+                          LiDAR
+                        </button>
+                        <button
+                          type="button"
+                          data-map-lidar-contours={lidarContours ? "yes" : "no"}
+                          title={RESEARCH_LIDAR_COPY.contours.title}
+                          onClick={() => setLidarContours((v) => !v)}
+                          className={cn(
+                            "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
+                            lidarContours && "story-map-tool-active",
+                          )}
+                        >
+                          {RESEARCH_LIDAR_COPY.contours.short}
+                        </button>
+                        {RESEARCH_LIDAR_READS.map((id) => (
+                          <button
+                            key={id}
+                            type="button"
+                            data-map-lidar-product={id}
+                            title={
+                              id === "aspect"
+                                ? RESEARCH_TERRAIN_COPY.aspectHint
+                                : RESEARCH_LIDAR_COPY.products[id].title
+                            }
+                            onClick={() =>
+                              setLidarRead((v) => (v === id ? null : id))
+                            }
+                            className={cn(
+                              "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
+                              lidarRead === id && "story-map-tool-active",
+                            )}
+                          >
+                            {id === "aspect"
+                              ? RESEARCH_TERRAIN_COPY.aspect
+                              : RESEARCH_LIDAR_COPY.products[id].short}
+                          </button>
+                        ))}
+                      </div>
+                      {lidar3d ? (
+                        <div className="flex flex-wrap gap-2">
+                          <label
+                            data-map-lidar-elev
+                            data-map-relief
+                            className="flex w-[11rem] flex-col gap-0.5 rounded-md bg-[var(--paper,#f7f4ec)]/95 px-2 py-1"
+                          >
+                            <span className="font-mono text-[9px] font-bold text-navy/80">
+                              {RESEARCH_TERRAIN_COPY.relief}
+                            </span>
+                            <input
+                              type="range"
+                              min={RESEARCH_LIDAR_ELEV_MIN}
+                              max={RESEARCH_LIDAR_ELEV_MAX}
+                              step={0.05}
+                              value={lidarElev}
+                              aria-label={RESEARCH_TERRAIN_COPY.relief}
+                              onChange={(e) =>
+                                setLidarElev(Number(e.target.value))
+                              }
+                              className="w-full accent-navy"
+                            />
+                          </label>
+                          <label
+                            data-map-view-height
+                            className="flex w-[11rem] flex-col gap-0.5 rounded-md bg-[var(--paper,#f7f4ec)]/95 px-2 py-1"
+                          >
+                            <span className="font-mono text-[9px] font-bold text-navy/80">
+                              {RESEARCH_TERRAIN_COPY.viewHeight}
+                            </span>
+                            <input
+                              type="range"
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              value={viewHeight}
+                              aria-label={RESEARCH_TERRAIN_COPY.viewHeight}
+                              onChange={(e) =>
+                                setViewHeight(Number(e.target.value))
+                              }
+                              className="w-full accent-navy"
+                            />
+                          </label>
+                        </div>
+                      ) : null}
+                      {lidarOn && !lidar3d ? (
+                        <label
+                          data-map-lidar-strength
+                          className="flex w-[11rem] flex-col gap-0.5 rounded-md bg-[var(--paper,#f7f4ec)]/95 px-2 py-1"
+                        >
+                          <span className="font-mono text-[9px] font-bold text-navy/80">
+                            {RESEARCH_LIDAR_COPY.strength}
+                          </span>
+                          <input
+                            type="range"
+                            min={0.25}
+                            max={1}
+                            step={0.01}
+                            value={lidarStrength}
+                            aria-label={RESEARCH_LIDAR_COPY.strength}
+                            onChange={(e) =>
+                              setLidarStrength(Number(e.target.value))
+                            }
+                            className="w-full accent-navy"
+                          />
+                        </label>
+                      ) : (
+                        <span data-map-lidar-strength hidden />
+                      )}
+                      <p
+                        data-map-lidar-read
+                        className="rounded-md bg-[var(--paper,#f7f4ec)]/95 px-2 py-1 font-mono text-[10px] font-bold text-navy"
+                      >
+                        {lidarPinFt != null
+                          ? `${RESEARCH_TERRAIN_COPY.tapPoint} ${lidarPinFt.toFixed(0)} ft`
+                          : lidarElevFt != null
+                            ? `${lidarElevFt.toFixed(0)} ft · ${RESEARCH_TERRAIN_COPY.source}`
+                            : RESEARCH_TERRAIN_COPY.honesty}
+                      </p>
+                      {parcelTerrain ? (
+                        <div
+                          data-map-parcel-terrain
+                          className="rounded-md bg-[var(--paper,#f7f4ec)]/95 px-2 py-1.5"
+                        >
+                          <p className="font-mono text-[9px] font-extrabold uppercase text-navy">
+                            Terrain
+                          </p>
+                          <p className="font-mono text-[10px] font-bold text-navy">
+                            {parcelTerrain.minFt.toFixed(0)}–
+                            {parcelTerrain.maxFt.toFixed(0)} ft · Relief{" "}
+                            {parcelTerrain.reliefFt.toFixed(0)} ft
+                          </p>
+                          <p className="font-mono text-[8px] leading-snug text-navy/80">
+                            {parcelTerrain.archieRead}
+                          </p>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <>
+                      <span data-map-lidar-read hidden />
+                      <span data-map-lidar-strength hidden />
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    data-map-lidar-hybrid
+                    data-map-lidar-hybrid-on={
+                      base === "imageryLabels" ? "yes" : "no"
+                    }
+                    hidden
+                    aria-hidden
+                    tabIndex={-1}
+                    title={RESEARCH_LIDAR_COPY.hybrid.title}
+                    onClick={() => setBase("imageryLabels")}
+                  >
+                    {RESEARCH_LIDAR_COPY.hybrid.short}
+                  </button>
                 </div>
               ) : null}
-              {openGroup === "terrain" && lidarOn && !lidar3d ? (
-                <label
-                  data-map-lidar-strength
-                  className="flex w-[11rem] flex-col items-end gap-0.5 rounded-md bg-[var(--paper,#f7f4ec)]/95 px-2 py-1"
+
+              {chromePanel === "tools" ||
+              tool !== "pan" ||
+              isDrawFamily(tool) ? (
+                <div
+                  data-map-panel="tools"
+                  data-map-draw-tools
+                  className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 story-glass rounded-[var(--radius-md)] p-1"
                 >
-                  <span className="font-mono text-[9px] font-bold text-navy/80">
-                    {RESEARCH_LIDAR_COPY.strength}
-                  </span>
-                  <input
-                    type="range"
-                    min={0.25}
-                    max={1}
-                    step={0.01}
-                    value={lidarStrength}
-                    aria-label={RESEARCH_LIDAR_COPY.strength}
-                    onChange={(e) => setLidarStrength(Number(e.target.value))}
-                    className="w-full accent-navy"
-                  />
-                </label>
-              ) : (
-                <span data-map-lidar-strength hidden />
-              )}
-            </div>
-            <button
-              type="button"
-              data-map-locate
-              onClick={() => {
-                if (!navigator.geolocation) {
-                  setDrawWarn("This browser cannot share a location.");
-                  return;
+                  <button
+                    type="button"
+                    data-map-toolbox
+                    data-map-toolbox-open={
+                      chromePanel === "tools" || tool !== "pan" ? "yes" : "no"
+                    }
+                    onClick={() =>
+                      setChromePanel((p) => (p === "tools" ? null : "tools"))
+                    }
+                    className={cn(
+                      "story-map-tool",
+                      (chromePanel === "tools" || tool !== "pan") &&
+                        "story-map-tool-active",
+                    )}
+                    title="Tools — Hand, Measure, Draw"
+                  >
+                    <Wrench className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Tools</span>
+                  </button>
+                  {chromePanel === "tools" || tool !== "pan" ? (
+                    <>
+                      <button
+                        type="button"
+                        data-map-tool="hand"
+                        onClick={() => {
+                          clearFreehandDraft();
+                          clearBoxDraft();
+                          clearMeasure();
+                          setDrawWarn("");
+                          setTool("pan");
+                        }}
+                        className={cn(
+                          "story-map-tool",
+                          tool === "pan" && "story-map-tool-active",
+                        )}
+                        title="Hand — pan and select"
+                      >
+                        <Hand className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Hand</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-map-tool="measure"
+                        onClick={() => {
+                          clearFreehandDraft();
+                          clearBoxDraft();
+                          setDrawWarn("");
+                          setTool("measure");
+                        }}
+                        className={cn(
+                          "story-map-tool",
+                          tool === "measure" && "story-map-tool-active",
+                        )}
+                        title="Measure distance and area"
+                      >
+                        <Ruler className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Measure</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-map-tool="draw"
+                        onClick={() => {
+                          if (!canDrawFrames) {
+                            setDrawWarn(
+                              "Pick a county before drawing market frames",
+                            );
+                            return;
+                          }
+                          clearMeasure();
+                          if (!isDrawFamily(tool)) {
+                            clearFreehandDraft();
+                            clearBoxDraft();
+                            setTool("freehand");
+                          }
+                        }}
+                        className={cn(
+                          "story-map-tool",
+                          isDrawFamily(tool) && "story-map-tool-active",
+                          !canDrawFrames && "opacity-60",
+                        )}
+                        title={
+                          canDrawFrames
+                            ? "Draw a market frame"
+                            : "Pick a county first"
+                        }
+                      >
+                        <PenTool className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Draw</span>
+                      </button>
+                      {isDrawFamily(tool) ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!canDrawFrames) {
+                                setDrawWarn(
+                                  "Pick a county before drawing market frames",
+                                );
+                                return;
+                              }
+                              clearFreehandDraft();
+                              clearBoxDraft();
+                              setTool("rectangle");
+                            }}
+                            className={cn(
+                              "story-map-tool",
+                              tool === "rectangle" && "story-map-tool-active",
+                            )}
+                            title="Draw a market box"
+                          >
+                            <Square className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Box</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!canDrawFrames) {
+                                setDrawWarn(
+                                  "Pick a county before drawing market frames",
+                                );
+                                return;
+                              }
+                              clearFreehandDraft();
+                              clearBoxDraft();
+                              setTool("freehand");
+                            }}
+                            className={cn(
+                              "story-map-tool",
+                              tool === "freehand" && "story-map-tool-active",
+                            )}
+                            title="Freehand loop"
+                          >
+                            <PenTool className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Freehand</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!canDrawFrames) {
+                                setDrawWarn(
+                                  "Pick a county before drawing market frames",
+                                );
+                                return;
+                              }
+                              clearFreehandDraft();
+                              clearBoxDraft();
+                              setTool("radius");
+                            }}
+                            className={cn(
+                              "story-map-tool",
+                              tool === "radius" && "story-map-tool-active",
+                            )}
+                            title="Radius frame"
+                          >
+                            <Circle className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Radius</span>
+                          </button>
+                        </>
+                      ) : null}
+                      {onAccessTrafficToggle ? (
+                        <button
+                          type="button"
+                          onClick={() => onAccessTrafficToggle()}
+                          className={cn(
+                            "story-map-tool",
+                            accessTrafficOn && "story-map-tool-active",
+                          )}
+                          title="Show planning traffic counts on this map (Access)"
+                          data-research-access-traffic-tool
+                        >
+                          <Route className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">
+                            {accessTrafficLoading ? "Traffic…" : "Traffic"}
+                          </span>
+                        </button>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {tool === "radius" ? (
+                    <label className="story-map-tool-muted inline-flex items-center gap-1 px-2 py-1">
+                      mi
+                      <input
+                        type="number"
+                        min={0.25}
+                        max={10}
+                        step={0.25}
+                        value={radiusMiles}
+                        onChange={(e) => {
+                          const n = Number(e.target.value);
+                          if (!Number.isFinite(n)) return;
+                          setRadiusMiles(Math.min(10, Math.max(0.25, n)));
+                        }}
+                        className="story-map-tool-input"
+                      />
+                    </label>
+                  ) : null}
+                  {tool === "measure" ? (
+                    <>
+                      <label className="story-map-tool-muted inline-flex items-center gap-1 px-1.5 py-1">
+                        <span className="sr-only">Distance unit</span>
+                        <select
+                          data-map-measure-dist-unit
+                          value={distUnit}
+                          onChange={(e) =>
+                            setDistUnit(e.target.value as DistanceUnit)
+                          }
+                          title="Distance unit"
+                          className="story-map-tool-input max-w-[4.5rem]"
+                        >
+                          {RESEARCH_DIST_UNITS.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="story-map-tool-muted inline-flex items-center gap-1 px-1.5 py-1">
+                        <span className="sr-only">Area unit</span>
+                        <select
+                          data-map-measure-area-unit
+                          value={areaUnit}
+                          onChange={(e) =>
+                            setAreaUnit(e.target.value as AreaUnit)
+                          }
+                          title="Area unit"
+                          className="story-map-tool-input max-w-[5rem]"
+                        >
+                          {RESEARCH_AREA_UNITS.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {measurePoints.length >= 2 ? (
+                        <span
+                          data-map-measure-readout
+                          className="story-map-tool-muted max-w-[14rem] px-1.5 font-mono text-[10px] font-bold normal-case leading-snug"
+                        >
+                          {formatDistanceIn(
+                            pathLengthMeters(measurePoints),
+                            distUnit,
+                          )}
+                          {measureTip && measurePoints.length >= 1
+                            ? ` · live ${formatDistanceIn(
+                                pathLengthMeters([
+                                  measurePoints[measurePoints.length - 1]!,
+                                  measureTip,
+                                ]),
+                                distUnit,
+                              )}`
+                            : ""}
+                          {measurePoints.length >= 3
+                            ? ` · ${formatAreaIn(
+                                polygonAreaSqMeters(measurePoints),
+                                areaUnit,
+                              )}`
+                            : ""}
+                        </span>
+                      ) : null}
+                      <button
+                        type="button"
+                        data-map-measure-undo
+                        onClick={undoMeasurePoint}
+                        disabled={measurePoints.length === 0}
+                        className={cn(
+                          "story-map-tool",
+                          measurePoints.length === 0 && "opacity-40",
+                        )}
+                        title="Undo last point"
+                      >
+                        <Undo2 className="h-3.5 w-3.5" />
+                        <span className="sr-only">Undo</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-map-measure-redo
+                        onClick={redoMeasurePoint}
+                        disabled={measureRedoStack.length === 0}
+                        className={cn(
+                          "story-map-tool",
+                          measureRedoStack.length === 0 && "opacity-40",
+                        )}
+                        title="Redo point"
+                      >
+                        <Redo2 className="h-3.5 w-3.5" />
+                        <span className="sr-only">Redo</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-map-measure-clear
+                        onClick={() => clearMeasure()}
+                        disabled={
+                          measurePoints.length === 0 &&
+                          measureRedoStack.length === 0
+                        }
+                        className={cn(
+                          "story-map-tool",
+                          measurePoints.length === 0 &&
+                            measureRedoStack.length === 0 &&
+                            "opacity-40",
+                        )}
+                        title="Clear measure"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span className="sr-only">Clear</span>
+                      </button>
+                    </>
+                  ) : tool !== "pan" ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearFreehandDraft();
+                        clearBoxDraft();
+                        clearMeasure();
+                        setDrawWarn("");
+                        setTool("pan");
+                      }}
+                      className="story-map-tool"
+                      title="Cancel (Esc)"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Cancel</span>
+                    </button>
+                  ) : null}
+                  {activeFrameId ? (
+                    <button
+                      type="button"
+                      onClick={removeActiveFrame}
+                      className="story-map-tool"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Remove</span>
+                    </button>
+                  ) : null}
+                  {chromePanel === "tools" || isDrawFamily(tool) ? (
+                    <span className="story-map-tool-muted px-1">
+                      {frames.length}/{SHI_CAPS.maxFramesOnMap}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <p
+                data-map-hint
+                data-map-hint-kind={
+                  drawWarn ? "warn" : tool !== "pan" ? "draw" : "idle"
                 }
-                navigator.geolocation.getCurrentPosition(
-                  (pos) => {
-                    mapRef.current?.flyTo({
-                      center: [pos.coords.longitude, pos.coords.latitude],
-                      zoom: Math.max(mapRef.current.getZoom(), 14),
-                      duration: 700,
-                    });
-                    setDrawWarn("");
-                  },
-                  () => {
-                    setDrawWarn("Could not read your location.");
-                  },
-                );
-              }}
-              className="story-map-tool"
-              title="Locate me"
-            >
-              <LocateFixed className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Locate</span>
-            </button>
-          </div>
+                className={cn(
+                  "pointer-events-none inline-flex max-w-[min(92%,28rem)] items-center gap-1.5 self-start rounded-lg px-2 py-1 font-mono text-[10px] font-bold uppercase",
+                  drawWarn
+                    ? "bg-red-50/95 text-red-800"
+                    : "bg-[var(--paper,#f7f4ec)]/95 text-navy",
+                  tool === "pan" && !drawWarn && "hidden",
+                )}
+              >
+                <Layers className="h-3 w-3 shrink-0" />
+                {drawWarn
+                  ? drawWarn
+                  : tool === "measure"
+                    ? measurePoints.length === 0
+                      ? "Tap precise ends · undo/redo · X clears"
+                      : "Tap next point · undo/redo · X clears"
+                    : tool === "rectangle"
+                      ? boxDraftActive
+                        ? "Move to size · click second corner · Esc cancel"
+                        : "Click two corners — adds a new market frame"
+                      : tool === "radius"
+                        ? `Click center — ${radiusMiles}-mile radius · Esc cancel`
+                        : tool === "freehand"
+                          ? freehandHint === "closeable"
+                            ? "Near start — release to seal frame"
+                            : freehandHint === "drawing"
+                              ? "Draw a loop · return to start to snap-seal"
+                              : "Hold and draw · loop back to start to seal"
+                          : "Pan · click frame to select · click parcel for record"}
+              </p>
+
+              <div
+                data-map-chrome-actions
+                className="pointer-events-auto flex items-center gap-1.5 self-center story-glass rounded-[var(--radius-md)] p-1"
+                role="toolbar"
+                aria-label="Map and tools"
+              >
+                <button
+                  type="button"
+                  data-map-chrome="map"
+                  data-map-chrome-open={chromePanel === "map" ? "yes" : "no"}
+                  onClick={() =>
+                    setChromePanel((p) => (p === "map" ? null : "map"))
+                  }
+                  className={cn(
+                    "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
+                    chromePanel === "map" && "story-map-tool-active",
+                  )}
+                >
+                  Map
+                </button>
+                <button
+                  type="button"
+                  data-map-chrome="tools"
+                  data-map-chrome-open={chromePanel === "tools" ? "yes" : "no"}
+                  onClick={() =>
+                    setChromePanel((p) => (p === "tools" ? null : "tools"))
+                  }
+                  className={cn(
+                    "story-map-tool font-mono text-[10px] font-extrabold tracking-wide uppercase",
+                    (chromePanel === "tools" || tool !== "pan") &&
+                      "story-map-tool-active",
+                  )}
+                >
+                  Tools
+                </button>
+                <button
+                  type="button"
+                  data-map-locate
+                  onClick={() => {
+                    if (!navigator.geolocation) {
+                      setDrawWarn("This browser cannot share a location.");
+                      return;
+                    }
+                    navigator.geolocation.getCurrentPosition(
+                      (pos) => {
+                        mapRef.current?.flyTo({
+                          center: [pos.coords.longitude, pos.coords.latitude],
+                          zoom: Math.max(mapRef.current.getZoom(), 14),
+                          duration: 700,
+                        });
+                        setDrawWarn("");
+                      },
+                      () => {
+                        setDrawWarn("Could not read your location.");
+                      },
+                    );
+                  }}
+                  className="story-map-tool"
+                  title="Current location"
+                >
+                  <LocateFixed className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Locate</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <span data-map-basemap hidden />
+              <span data-map-layers hidden />
+              <span data-map-chrome-cluster hidden />
+              <span data-map-toolbox hidden />
+              <span data-map-locate hidden />
+              <span data-map-measure-undo hidden />
+              <span data-map-measure-redo hidden />
+              <span data-map-measure-clear hidden />
+              <span data-map-mode="2d" hidden />
+              <span data-map-mode="3d" hidden />
+              <span data-map-tool="hand" hidden />
+              <span data-map-tool="measure" hidden />
+              <span data-map-tool="draw" hidden />
+              <span data-map-lidar-strength hidden />
+              <span data-map-lidar-read hidden />
+            </>
+          )}
         </div>
       </div>
     );

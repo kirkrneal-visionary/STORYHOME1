@@ -1,5 +1,6 @@
 /**
  * Armor — Research parcel one-sheet + utilities menu (founder GO 2026-11-28).
+ * Updated for Property drill-in rows (SHCS-45) while keeping utilities evidence.
  * Run: node scripts/test-archie-parcel-sheet.mjs
  */
 import assert from "node:assert/strict";
@@ -9,16 +10,19 @@ import { join } from "node:path";
 const root = process.cwd();
 const read = (rel) => readFileSync(join(root, rel), "utf8");
 
+const labels = read("src/lib/shi/research-destinations.ts");
+assert.match(labels, /Ownership/);
+assert.match(labels, /Values & tax history/);
+assert.match(labels, /Roads & traffic/);
+assert.match(labels, /Analysis/);
+assert.match(labels, /Sources & updates/);
+
 const menu = read(
   "src/components/broker/intelligence/ShiParcelSectionMenu.tsx",
 );
-assert.match(menu, /Overview/);
-assert.match(menu, /Values/);
-assert.match(menu, /Roads/);
-assert.match(menu, /Traffic/);
-assert.match(menu, /Analyze/);
-assert.match(menu, /Utilities/);
+assert.match(menu, /PROPERTY_DETAIL_LABEL/);
 assert.match(menu, /data-parcel-section-menu/);
+assert.match(menu, /data-property-detail-rows/);
 
 const body = read(
   "src/components/broker/intelligence/ShiParcelRecordBody.tsx",

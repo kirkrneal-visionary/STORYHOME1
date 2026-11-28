@@ -11,14 +11,23 @@ import {
 import { ShiResearchPanelHost } from "@/components/broker/intelligence/ShiResearchDesktopDrawer";
 import { ShiWorkspaceBar } from "@/components/broker/intelligence/ShiWorkspaceBar";
 import { ShiParcelRecordBody } from "@/components/broker/intelligence/ShiParcelRecordBody";
-import { type ParcelSheetSection } from "@/components/broker/intelligence/ShiParcelSectionMenu";
 import { ShiCountyChangeFeed } from "@/components/broker/intelligence/ShiCountyChangeFeed";
 import { ShiMarketFramesPanel } from "@/components/broker/intelligence/ShiMarketFramesPanel";
+import { ShiResearchDestinationNav } from "@/components/broker/intelligence/ShiResearchDestinationNav";
+import { ShiResearchSavedPanel } from "@/components/broker/intelligence/ShiResearchSavedPanel";
+import { ShiCorridorsAskPanel } from "@/components/broker/intelligence/ShiCorridorsAskPanel";
 import {
   ShiResearchMap,
   type ShiMapHandle,
   type ShiMapSelect,
 } from "@/components/broker/intelligence/ShiResearchMap";
+import {
+  askScopeLabel,
+  defaultResearchDestination,
+  mapChromeHiddenForSnap,
+  type PropertyDetailRow,
+  type ResearchDestination,
+} from "@/lib/shi/research-destinations";
 import {
   CAD_SEARCH_FIELDS,
   cadSearchPlaceholder,
@@ -187,8 +196,15 @@ export function PropertyIntelligenceView({
   const [utilitiesFact, setUtilitiesFact] = useState<UtilitiesFact | null>(
     null,
   );
-  const [parcelSection, setParcelSection] =
-    useState<ParcelSheetSection>("overview");
+  const [parcelSection, setParcelSection] = useState<PropertyDetailRow | null>(
+    null,
+  );
+  const [destination, setDestination] = useState<ResearchDestination>(() =>
+    defaultResearchDestination({ hasProperty: false, hasFrame: false }),
+  );
+  const [askScopeLocked, setAskScopeLocked] = useState<"property" | "area" | null>(
+    null,
+  );
   const [environmentDesk, setEnvironmentDesk] =
     useState<EnvironmentDesk | null>(null);
   const [deedsFact, setDeedsFact] = useState<DeedsFact | null>(null);
@@ -451,8 +467,9 @@ export function PropertyIntelligenceView({
           return;
         }
         setSelected(property);
-        setParcelSection("overview");
+        setParcelSection(null);
         setSearchOpen(false);
+        setDestination((d) => (d === "ask" ? d : "property"));
         setSheetSnap((s) => sheetSnapAfterSelect(layoutRef.current, s));
         setFloodFact(null);
         setUtilitiesFact(null);
@@ -674,6 +691,7 @@ export function PropertyIntelligenceView({
     setAnalysis(null);
     setAreaError("");
     setSheetSnap(sheetSnapAfterDraw(layoutRef.current));
+    setDestination((d) => (d === "ask" ? d : "area"));
     return true;
   }
 
@@ -1291,6 +1309,12 @@ export function PropertyIntelligenceView({
   const runAsk = useCallback(
     (q: string) => {
       void ensureAccessStations();
+      const scope = askScopeLabel({
+        hasProperty: Boolean(selected),
+        hasFrame: Boolean(activeFrame?.boundary),
+      });
+      setAskScopeLocked((prev) => prev ?? scope);
+      setDestination("ask");
       const pick: CorridorParcelPick | null =
         selected &&
         selected.centroidLat != null &&
@@ -1329,8 +1353,14 @@ export function PropertyIntelligenceView({
         },
       }).then(({ answer }) => {
         setAskAnswer(answer);
-        if (answer.hint === "run_strongest") setAccessDeskTab("sites");
-        if (answer.hint === "open_compare") setAccessDeskTab("compare");
+        if (answer.hint === "run_strongest") {
+          setAccessDeskTab("sites");
+          setDestination("area");
+        }
+        if (answer.hint === "open_compare") {
+          setAccessDeskTab("compare");
+          setDestination("area");
+        }
       });
     },
     [
@@ -1345,6 +1375,7 @@ export function PropertyIntelligenceView({
       floodFact,
       utilitiesFact,
       environmentDesk,
+      askScopeLocked,
     ],
   );
 
@@ -1544,10 +1575,11 @@ export function PropertyIntelligenceView({
         return;
       }
       if (chip.action === "owner") {
-        document.getElementById("archie-owner-matches")?.scrollIntoView({
-          behavior: "smooth",
-          block: "start",
-        });
+        setDestination("property");
+        setParcelSection("ownership");
+        setSheetSnap((s) =>
+          s === "collapsed" || s === "peek" ? "expanded" : s,
+        );
         return;
       }
       if (chip.ask) runAsk(chip.ask);
@@ -1559,12 +1591,19 @@ export function PropertyIntelligenceView({
     hasProperty: Boolean(selected),
     hasFrame: Boolean(activeFrame?.boundary),
     hasAnalysis: Boolean(displayAnalysis || mfReview || modeReview),
-    askOpen: accessDeskTab === "ask" && Boolean(askAnswer),
+    askOpen: destination === "ask",
   });
 
   const sheetCompact =
     layout === "sheet" &&
     (sheetSnap === "peek" || sheetSnap === "collapsed");
+
+  const askScope =
+    askScopeLocked ??
+    askScopeLabel({
+      hasProperty: Boolean(selected),
+      hasFrame: Boolean(activeFrame?.boundary),
+    });
 
   const researchSearch = (
         <section data-workspace-search className="space-y-2">
@@ -1682,33 +1721,57 @@ export function PropertyIntelligenceView({
   );
 
   const researchHeader = (
-          <div className="min-w-0">
-            <p className="truncate font-serif text-base font-bold text-ink">
-              {sheetCtx === "property"
-                ? "Property review"
-                : sheetCtx === "analysis"
-                  ? RESEARCH_MODES[researchMode].reviewLabel
-                  : sheetCtx === "frame"
-                    ? "Area study"
-                    : RESEARCH_MODES[researchMode].displayName}
-            </p>
-            <p className="truncate text-[11px] text-[var(--muted)]">
-              {sheetCtx === "idle"
-                ? WORKSPACE_COPY.idleTitle
-                : sheetCtx === "property"
-                  ? selected?.situsAddress ||
-                    selected?.legalDescription ||
-                    `CAD #${selected?.propId}`
-                  : sheetCtx === "analysis"
-                    ? strongestNote ||
-                      (displayAnalysis
-                        ? `${displayAnalysis.parcelCount.toLocaleString("en-US")} parcels in this area`
-                        : "")
-                    : sheetCtx === "frame"
-                      ? activeFrame?.name ?? "Drawn area"
-                      : "Ask Archie"}
-            </p>
-          </div>
+    <div className="min-w-0 space-y-2">
+      <div className="min-w-0">
+        <p className="truncate font-serif text-base font-bold text-ink">
+          {destination === "property"
+            ? selected
+              ? "Property"
+              : "Property"
+            : destination === "area"
+              ? activeFrame?.boundary
+                ? "Market Frame"
+                : "Area"
+              : destination === "saved"
+                ? "Saved"
+                : "Ask Archie"}
+        </p>
+        <p className="truncate text-[11px] text-[var(--muted)]">
+          {destination === "property"
+            ? selected
+              ? selected.situsAddress ||
+                selected.legalDescription ||
+                `CAD #${selected.propId}`
+              : WORKSPACE_COPY.idleTitle
+            : destination === "area"
+              ? activeFrame?.name ||
+                countyName ||
+                "County or Market Frame"
+              : destination === "saved"
+                ? "Frames, Farms, and studies"
+                : askScope === "property"
+                  ? "Scope: selected property"
+                  : "Scope: area"}
+        </p>
+      </div>
+      {sheetCompact ? null : (
+        <ShiResearchDestinationNav
+          active={destination}
+          onChange={(id) => {
+            setDestination(id);
+            if (id !== "property") setParcelSection(null);
+            if (id === "ask" && !askScopeLocked) {
+              setAskScopeLocked(
+                askScopeLabel({
+                  hasProperty: Boolean(selected),
+                  hasFrame: Boolean(activeFrame?.boundary),
+                }),
+              );
+            }
+          }}
+        />
+      )}
+    </div>
   );
 
   return (
@@ -1826,6 +1889,9 @@ export function PropertyIntelligenceView({
                 setAccessTrafficLoading(false);
               });
           }}
+          chromeHidden={
+            layout === "sheet" && mapChromeHiddenForSnap(sheetSnap)
+          }
           className="absolute inset-0 h-full w-full min-h-0"
         />
 
@@ -1865,250 +1931,346 @@ export function PropertyIntelligenceView({
         header={researchHeader}
       >
           {searchOpen ? researchSearch : null}
-          {loadingProperty ? (
-            <div className="mt-8 flex justify-center text-[var(--muted)]">
-              <Loader2 className="h-5 w-5 animate-spin" />
-            </div>
-          ) : !selected ? (
-            <div data-workspace-idle className="space-y-3">
-              {researchMode === "multifamily" ? (
-                <div data-multifamily-landing>
-                  <p className="text-sm text-[var(--muted)]">
-                    {WORKSPACE_COPY.idleBody}
+          {sheetCompact ? (
+            <div data-sheet-compact-preview className="space-y-1">
+              {destination === "property" && selected ? (
+                <>
+                  <p className="truncate text-sm font-semibold text-[var(--paper)]">
+                    {selected.ownerName || "Owner not listed"}
                   </p>
-                </div>
+                  <p className="truncate text-[11px] text-[var(--muted)]">
+                    {[
+                      acres(selected.legalAcreage),
+                      selected.countyName,
+                    ]
+                      .filter((part) => part && part !== "—")
+                      .join(" · ")}
+                  </p>
+                </>
               ) : (
-              <p className="text-sm text-[var(--muted)]">
-                {WORKSPACE_COPY.idleBody}
-              </p>
+                <p className="text-[12px] text-[var(--muted)]">
+                  Drag up for{" "}
+                  {destination === "ask"
+                    ? "Ask Archie"
+                    : destination === "saved"
+                      ? "Saved"
+                      : destination === "area"
+                        ? "Area"
+                        : "Property"}
+                </p>
               )}
             </div>
           ) : (
-            <div className="mt-1 space-y-4">
-              <div data-property-identity>
-                <p className="text-sm font-semibold text-[var(--paper)]">
-                  {selected.ownerName || "Owner not listed"}
-                </p>
-                <p className="mt-0.5 text-[12px] text-[var(--muted)]">
-                  {[
-                    acres(selected.legalAcreage),
-                    selected.countyName,
-                    selected.propertyCategory,
-                  ]
-                    .filter((part) => part && part !== "—")
-                    .join(" · ")}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  <Chip
-                    stale={selected.freshness.stale}
-                    label={selected.freshness.label}
-                  />
-                  {selectedFresh ? (
-                    <Chip
-                      stale={selectedFresh.stale}
-                      label={`County ${selectedFresh.stale ? "stale" : "fresh"}`}
-                    />
-                  ) : null}
-                  {selected.absentAt ? (
-                    <Chip
-                      stale
-                      label="Missing from latest full pull"
-                    />
-                  ) : null}
-                </div>
-                {selected.absentAt ? (
-                  <p className="mt-2 text-[10px] leading-relaxed text-[var(--muted)]">
-                    Archie marked this parcel absent on a full-county CAD pull
-                    (not a deed or sale). Cleared automatically when seen again.
-                  </p>
-                ) : null}
-              </div>
-
-              {sheetCompact ? null : (
-              <div data-sheet-detail className="space-y-4">
-              <ShiParcelRecordBody
-                selected={selected}
-                exactCount={exactCount}
-                possibleCount={possibleCount}
-                matches={matches}
-                matchNote={matchNote}
-                accessIntel={accessIntel}
-                accessLoading={accessLoading}
-                accessStations={accessStations}
-                positionProfile={positionProfile}
-                positionContext={positionContext}
-                parcelNeighbors={parcelNeighbors}
-                floodFact={floodFact}
-                utilitiesFact={utilitiesFact}
-                environmentDesk={environmentDesk}
-                deedsFact={deedsFact}
-                displayAnalysis={displayAnalysis}
-                researchMode={researchMode}
-                mfRead={mfRead}
-                parcelSection={parcelSection}
-                onParcelSection={setParcelSection}
-                ownerPortfolioRef={ownerPortfolioRef}
-                onFocusAskAccess={() => {
-                  setAccessDeskTab("ask");
-                  const params = new URLSearchParams(searchParams.toString());
-                  params.set("mode", "access");
-                  params.set("accessTab", "ask");
-                  const q = params.toString();
-                  router.replace(
-                    q ? `${pathname}?${q}` : `${pathname}?mode=access`,
-                    { scroll: false },
-                  );
-                }}
-                onOpenProperty={(opts) => void openProperty(opts)}
-                onDiscoverPinsChange={setDiscoverPins}
-                onPortfolioRelated={setMatches}
-                onOpenFarms={onOpenFarms}
-                savingProspect={savingProspect}
-                prospectMsg={prospectMsg}
-                onSaveProspect={() => {
-                  setSavingProspect(true);
-                  setProspectMsg("");
-                  void shiAddProspect({
-                    source: selected.source,
-                    propId: selected.propId,
-                    countyFips: selected.countyFips,
-                    countyName: selected.countyName,
-                    label:
-                      selected.situsAddress ||
-                      selected.legalDescription ||
-                      `Property ${selected.propId}`,
-                    ownerName: selected.ownerName,
-                    situsAddress: selected.situsAddress,
-                    situsCity: selected.situsCity,
-                    legalAcreage: selected.legalAcreage,
-                    marketValue: selected.marketValue,
-                    centroidLat: selected.centroidLat,
-                    centroidLng: selected.centroidLng,
-                  })
-                    .then((res) => {
-                      if (res.created) {
-                        track("prospect_created", {
-                          county_fips: selected.countyFips || undefined,
-                          source_surface: "research",
-                          created: true,
-                        });
+            <div
+              data-sheet-detail
+              data-research-destination-panel={destination}
+              className="space-y-4"
+            >
+              {destination === "property" ? (
+                loadingProperty ? (
+                  <div className="mt-8 flex justify-center text-[var(--muted)]">
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                  </div>
+                ) : !selected ? (
+                  <div data-workspace-idle className="space-y-3">
+                    <p className="text-sm text-[var(--muted)]">
+                      {WORKSPACE_COPY.idleBody}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-1 space-y-4">
+                    {!parcelSection ? (
+                      <div data-property-identity>
+                        <p className="text-sm font-semibold text-[var(--paper)]">
+                          {selected.ownerName || "Owner not listed"}
+                        </p>
+                        <p className="mt-0.5 text-[12px] text-[var(--muted)]">
+                          {[
+                            acres(selected.legalAcreage),
+                            selected.countyName,
+                            selected.propertyCategory,
+                          ]
+                            .filter((part) => part && part !== "—")
+                            .join(" · ")}
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          <Chip
+                            stale={selected.freshness.stale}
+                            label={selected.freshness.label}
+                          />
+                          {selectedFresh ? (
+                            <Chip
+                              stale={selectedFresh.stale}
+                              label={`County ${selectedFresh.stale ? "stale" : "fresh"}`}
+                            />
+                          ) : null}
+                          {selected.absentAt ? (
+                            <Chip stale label="Missing from latest full pull" />
+                          ) : null}
+                        </div>
+                        {selected.absentAt ? (
+                          <p className="mt-2 text-[10px] leading-relaxed text-[var(--muted)]">
+                            Archie marked this parcel absent on a full-county CAD
+                            pull (not a deed or sale). Cleared automatically when
+                            seen again.
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    <ShiParcelRecordBody
+                      selected={selected}
+                      exactCount={exactCount}
+                      possibleCount={possibleCount}
+                      matches={matches}
+                      matchNote={matchNote}
+                      accessIntel={accessIntel}
+                      accessLoading={accessLoading}
+                      accessStations={accessStations}
+                      positionProfile={positionProfile}
+                      positionContext={positionContext}
+                      parcelNeighbors={parcelNeighbors}
+                      floodFact={floodFact}
+                      utilitiesFact={utilitiesFact}
+                      environmentDesk={environmentDesk}
+                      deedsFact={deedsFact}
+                      displayAnalysis={displayAnalysis}
+                      researchMode={researchMode}
+                      mfRead={mfRead}
+                      parcelSection={parcelSection}
+                      onParcelSection={setParcelSection}
+                      ownerPortfolioRef={ownerPortfolioRef}
+                      onFocusAskAccess={() => {
+                        setDestination("ask");
+                        setAccessDeskTab("ask");
+                        if (!askScopeLocked) {
+                          setAskScopeLocked(
+                            askScopeLabel({
+                              hasProperty: true,
+                              hasFrame: Boolean(activeFrame?.boundary),
+                            }),
+                          );
+                        }
+                      }}
+                      onOpenProperty={(opts) => void openProperty(opts)}
+                      onDiscoverPinsChange={setDiscoverPins}
+                      onPortfolioRelated={setMatches}
+                      onOpenFarms={onOpenFarms}
+                      savingProspect={savingProspect}
+                      prospectMsg={prospectMsg}
+                      onSaveProspect={() => {
+                        setSavingProspect(true);
+                        setProspectMsg("");
+                        void shiAddProspect({
+                          source: selected.source,
+                          propId: selected.propId,
+                          countyFips: selected.countyFips,
+                          countyName: selected.countyName,
+                          label:
+                            selected.situsAddress ||
+                            selected.legalDescription ||
+                            `Property ${selected.propId}`,
+                          ownerName: selected.ownerName,
+                          situsAddress: selected.situsAddress,
+                          situsCity: selected.situsCity,
+                          legalAcreage: selected.legalAcreage,
+                          marketValue: selected.marketValue,
+                          centroidLat: selected.centroidLat,
+                          centroidLng: selected.centroidLng,
+                        })
+                          .then((res) => {
+                            if (res.created) {
+                              track("prospect_created", {
+                                county_fips: selected.countyFips || undefined,
+                                source_surface: "research",
+                                created: true,
+                              });
+                            }
+                            setProspectMsg(
+                              res.created
+                                ? "Saved to Prospects."
+                                : "Already in Prospects — opened existing.",
+                            );
+                            sound?.play("success", "study");
+                          })
+                          .catch((e) =>
+                            setProspectMsg(
+                              e instanceof Error
+                                ? e.message
+                                : "Could not save prospect",
+                            ),
+                          )
+                          .finally(() => setSavingProspect(false));
+                      }}
+                      onOpenProspects={() =>
+                        router.replace(
+                          "/portal/intelligence?section=prospects",
+                          { scroll: false },
+                        )
                       }
-                      setProspectMsg(
-                        res.created
-                          ? "Saved to Prospects."
-                          : "Already in Prospects — opened existing.",
-                      );
-                      sound?.play("success", "study");
-                    })
-                    .catch((e) =>
-                      setProspectMsg(
-                        e instanceof Error
-                          ? e.message
-                          : "Could not save prospect",
-                      ),
-                    )
-                    .finally(() => setSavingProspect(false));
-                }}
-                onOpenProspects={() =>
-                  router.replace("/portal/intelligence?section=prospects", {
-                    scroll: false,
-                  })
-                }
-              />
-              </div>
-              )}
+                    />
+                  </div>
+                )
+              ) : null}
+
+              {destination === "area" ? (
+                <div data-research-area className="space-y-4">
+                  <div>
+                    <p className="font-mono text-[10px] font-bold tracking-[0.14em] text-gold uppercase">
+                      {activeFrame?.boundary ? "Market Frame" : "County-wide"}
+                    </p>
+                    <p className="mt-1 text-sm font-semibold text-[var(--paper)]">
+                      {activeFrame?.name ||
+                        countyName ||
+                        "Pick a county or draw a frame"}
+                    </p>
+                    <p className="mt-1 text-[11px] text-[var(--muted)]">
+                      Area tools stay here. Selected parcel owner details live
+                      under Property.
+                    </p>
+                  </div>
+                  {reopening ? (
+                    <div className="flex items-center gap-2 story-well px-3 py-2 text-xs font-semibold text-navy">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Opening Map Memory from Study Vault…
+                    </div>
+                  ) : null}
+                  <ShiMarketFramesPanel
+                    countySource={source}
+                    countyName={countyName}
+                    frames={frames}
+                    activeFrameId={activeFrameId}
+                    onSelectFrame={(id) => {
+                      setActiveFrameId(id);
+                      const f = frames.find((x) => x.localId === id);
+                      setAnalysis(f?.analysis ?? null);
+                      setWorthALook(null);
+                      setLookCandidates([]);
+                      setAreaError("");
+                      if (f?.boundary) mapRef.current?.fitBoundary(f.boundary);
+                    }}
+                    analysis={displayAnalysis}
+                    analyzing={analyzing}
+                    canSave={saveGate.ok}
+                    analyzeError={areaError}
+                    onAnalyze={() => void runAreaAnalyze()}
+                    worthALook={worthALook}
+                    worthLoading={worthLoading}
+                    lookObjective={lookObjective}
+                    onLookObjective={(next) => {
+                      setLookObjective(next);
+                      if (lookCandidates.length > 0) {
+                        void shiResearchPick({
+                          candidates: lookCandidates,
+                          objective: next,
+                        }).then((body) => setWorthALook(body.worthALook));
+                      }
+                    }}
+                    onOpenProperty={(opts) => {
+                      setDestination("property");
+                      void openProperty({
+                        propId: opts.propId,
+                        source: opts.source,
+                        nearLat: opts.lat ?? undefined,
+                        nearLng: opts.lng ?? undefined,
+                      });
+                    }}
+                    folders={folders}
+                    onCreateFolder={createFolder}
+                    onSaveActive={saveActiveFrame}
+                    onSaveAsFarm={saveActiveAsFarm}
+                    saving={saving}
+                    onOpenVault={() => onOpenVault?.()}
+                    onOpenFarms={() => onOpenFarms?.()}
+                  />
+                  {launchFips && isLaunchCorridorFips(launchFips) ? (
+                    <ShiResearchAccessDesk
+                      tab={
+                        accessDeskTab === "ask" ? "sites" : accessDeskTab
+                      }
+                      onTabChange={(tab) => {
+                        if (tab === "ask") {
+                          setDestination("ask");
+                          setAccessDeskTab("ask");
+                          return;
+                        }
+                        setAccessDeskTab(tab);
+                      }}
+                      askAnswer={askAnswer}
+                      onAsk={runAsk}
+                      hasActiveFrame={Boolean(activeFrame?.boundary)}
+                      strongestLoading={strongestLoading}
+                      strongestNote={strongestNote}
+                      rankedSites={rankedSites}
+                      onFindStrongest={() => void findStrongestSites()}
+                      onToggleCompareSite={onToggleCompareFromSite}
+                      comparePropIds={
+                        new Set(comparePicks.map((p) => p.propId))
+                      }
+                      compare={propertyCompare}
+                      onClearCompare={() => {
+                        setComparePicks([]);
+                        setCompareIntelById({});
+                        setComparePositionById({});
+                      }}
+                      researchMode={researchMode}
+                      modeReview={modeReview}
+                      mfReview={mfReview}
+                      onChip={onModeChip}
+                    />
+                  ) : null}
+                  <ShiCountyChangeFeed
+                    source={source}
+                    onOpenProperty={(opts) => {
+                      setDestination("property");
+                      void openProperty(opts);
+                    }}
+                  />
+                </div>
+              ) : null}
+
+              {destination === "saved" ? (
+                <ShiResearchSavedPanel
+                  frames={frames}
+                  activeFrameId={activeFrameId}
+                  onSelectFrame={(id) => {
+                    setActiveFrameId(id);
+                    const f = frames.find((x) => x.localId === id);
+                    setAnalysis(f?.analysis ?? null);
+                    setWorthALook(null);
+                    setLookCandidates([]);
+                    setAreaError("");
+                    if (f?.boundary) mapRef.current?.fitBoundary(f.boundary);
+                    setDestination("area");
+                  }}
+                  onOpenVault={() => onOpenVault?.()}
+                  onOpenFarms={() => onOpenFarms?.()}
+                />
+              ) : null}
+
+              {destination === "ask" ? (
+                <div data-research-ask className="space-y-3">
+                  <p
+                    data-ask-scope={askScope}
+                    className="rounded-lg bg-[var(--background)] px-3 py-2 text-[11px] text-[var(--muted)]"
+                  >
+                    Answering for{" "}
+                    <span className="font-semibold text-[var(--paper)]">
+                      {askScope === "property"
+                        ? "the selected property"
+                        : "this area"}
+                    </span>
+                    . Switching parcels does not clear this conversation.
+                  </p>
+                  <ShiCorridorsAskPanel
+                    answer={askAnswer}
+                    onAsk={runAsk}
+                    chips={RESEARCH_MODES[researchMode].chips}
+                    onChip={onModeChip}
+                  />
+                </div>
+              ) : null}
             </div>
           )}
-
-      {sheetCompact ? null : (
-      <div data-sheet-detail-more>
-      <ShiCountyChangeFeed
-        source={source}
-        onOpenProperty={(opts) => void openProperty(opts)}
-      />
-
-      {launchFips && isLaunchCorridorFips(launchFips) ? (
-        <ShiResearchAccessDesk
-          tab={accessDeskTab}
-          onTabChange={setAccessDeskTab}
-          askAnswer={askAnswer}
-          onAsk={runAsk}
-          hasActiveFrame={Boolean(activeFrame?.boundary)}
-          strongestLoading={strongestLoading}
-          strongestNote={strongestNote}
-          rankedSites={rankedSites}
-          onFindStrongest={() => void findStrongestSites()}
-          onToggleCompareSite={onToggleCompareFromSite}
-          comparePropIds={new Set(comparePicks.map((p) => p.propId))}
-          compare={propertyCompare}
-          onClearCompare={() => {
-            setComparePicks([]);
-            setCompareIntelById({});
-            setComparePositionById({});
-          }}
-          researchMode={researchMode}
-          modeReview={modeReview}
-          mfReview={mfReview}
-          onChip={onModeChip}
-        />
-      ) : null}
-
-      {reopening ? (
-        <div className="flex items-center gap-2 story-well px-3 py-2 text-xs font-semibold text-navy">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          Opening Map Memory from Study Vault…
-        </div>
-      ) : null}
-
-      <ShiMarketFramesPanel
-        countySource={source}
-        countyName={countyName}
-        frames={frames}
-        activeFrameId={activeFrameId}
-        onSelectFrame={(id) => {
-          setActiveFrameId(id);
-          const f = frames.find((x) => x.localId === id);
-          setAnalysis(f?.analysis ?? null);
-          setWorthALook(null);
-          setLookCandidates([]);
-          setAreaError("");
-          if (f?.boundary) mapRef.current?.fitBoundary(f.boundary);
-        }}
-        analysis={displayAnalysis}
-        analyzing={analyzing}
-        canSave={saveGate.ok}
-        analyzeError={areaError}
-        onAnalyze={() => void runAreaAnalyze()}
-        worthALook={worthALook}
-        worthLoading={worthLoading}
-        lookObjective={lookObjective}
-        onLookObjective={(next) => {
-          setLookObjective(next);
-          if (lookCandidates.length > 0) {
-            void shiResearchPick({
-              candidates: lookCandidates,
-              objective: next,
-            }).then((body) => setWorthALook(body.worthALook));
-          }
-        }}
-        onOpenProperty={(opts) => {
-          void openProperty({
-            propId: opts.propId,
-            source: opts.source,
-            nearLat: opts.lat ?? undefined,
-            nearLng: opts.lng ?? undefined,
-          });
-        }}
-        folders={folders}
-        onCreateFolder={createFolder}
-        onSaveActive={saveActiveFrame}
-        onSaveAsFarm={saveActiveAsFarm}
-        saving={saving}
-        onOpenVault={() => onOpenVault?.()}
-        onOpenFarms={() => onOpenFarms?.()}
-      />
-      </div>
-      )}
       </ShiResearchPanelHost>
       </div>
     </div>

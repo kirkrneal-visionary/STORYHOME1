@@ -39,8 +39,9 @@ export function ShiWorkspaceBar({
         data-workspace-exit
         traceName="workspace-exit"
         className="pointer-events-auto story-glass inline-flex h-11 min-h-11 max-w-[38%] shrink-0 items-center gap-1.5 truncate rounded-xl px-3 font-mono text-[10px] font-bold tracking-[0.12em] text-gold uppercase"
+        aria-label={`Back · ${cfg.displayName}`}
       >
-        ‹ {cfg.displayName}
+        ‹ Back
       </NavPressButton>
       <NavPressButton
         onClick={onSearch}
