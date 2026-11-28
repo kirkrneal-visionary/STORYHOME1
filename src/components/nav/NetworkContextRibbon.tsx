@@ -58,7 +58,7 @@ export function NetworkContextRibbon() {
                 title={mod.label}
                 aria-label={mod.label}
                 className={cn(
-                  "relative inline-flex h-9 min-h-9 min-w-0 shrink items-center justify-center rounded-lg px-2.5 text-[11px] font-semibold tracking-wide transition-[color,background-color,transform] duration-200 sm:h-10 sm:min-h-10 sm:px-3 sm:text-xs",
+                  "relative inline-flex h-11 min-h-11 min-w-0 shrink items-center justify-center rounded-lg px-2.5 text-[11px] font-semibold tracking-wide transition-[color,background-color,transform] duration-200 sm:px-3 sm:text-xs",
                   active
                     ? "bg-[color-mix(in_srgb,var(--gold)_16%,transparent)] text-gold"
                     : "bg-[color-mix(in_srgb,var(--paper)_6%,transparent)] text-[var(--brand-word)]/75 hover:bg-[color-mix(in_srgb,var(--gold)_8%,transparent)] hover:text-gold",
