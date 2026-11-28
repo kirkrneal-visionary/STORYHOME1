@@ -69,6 +69,7 @@
     "scripts/test-project-memory.ts",
     "scripts/test-workflow-contracts.ts",
     "scripts/test-nav-touch.ts",
+    "scripts/test-account-reveal.ts",
     "scripts/test-nav-header.ts",
     "scripts/test-nav-bubble.ts",
     "scripts/test-market-canvas.ts",

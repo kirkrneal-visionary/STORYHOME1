@@ -5,7 +5,8 @@ import { SwipeBack } from "@/components/motion/SwipeBack";
 
 /**
  * Persistent application content shell.
- * GlobalNav / Footer remain siblings outside this component (root layout).
+ * GlobalNav / Footer remain siblings outside this component (root layout),
+ * inside AccountRevealShell so header + page + dock slide as one surface.
  */
 export function AppShell({ children }: { children: React.ReactNode }) {
   return (

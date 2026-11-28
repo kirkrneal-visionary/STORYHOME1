@@ -21,9 +21,18 @@
 - **Tests:** `scripts/test-nav-touch.ts`, `scripts/test-story-shell-nav.mjs`
 - **Intentional hide:** Research live + sheet layout (`html[data-research-live][data-workspace-layout="sheet"]`) hides dock, header, and Archie ribbon. Use the on-map workspace bar.
 
+## Account reveal (phone / iOS)
+
+- **Input:** avatar tap (logged-in) or menu tap (logged-out) in the overlay header
+- **Motion:** whole main surface (header + page + floating controls + bottom dock) slides right as one unit (~80% width, ~0.3s spring). Left corners square→rounded; slight dim on the surface (no blur). Drag left or tap the exposed strip to close. Reduce Motion → instant.
+- **Menu:** one shared left drawer — profile/identity top; role-gated destinations as icon rows; Settings/support near bottom. Preserves prior federated drawer destinations. Does not invent features or dump Archie map/toolbox controls.
+- **State:** main screen stays mounted (map/research preserved). Opening/closing alone does not navigate. Soft settle haptic only (no drag vibrate; no double sound+haptic).
+- **Tests:** `scripts/test-account-reveal.ts`
+- Desktop (`xl+`) keeps the top-bar links; reveal is `xl:hidden`.
+
 ## Archie modules
 
-Ribbon + drawer + `?section=` / `?mode=`. Same tap rules. Last module is sessionStorage only.
+Ribbon + account reveal Archie cluster + `?section=` / `?mode=`. Same tap rules. Last module is sessionStorage only.
 
 ## Header and viewport (Wave 2)
 

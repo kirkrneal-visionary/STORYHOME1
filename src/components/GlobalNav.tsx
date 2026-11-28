@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useMemo, useState } from "react";
+import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -15,10 +15,7 @@ import {
 } from "lucide-react";
 import { useApp } from "@/components/AppContext";
 import { useAuth } from "@/components/AuthContext";
-import {
-  FederatedNavDrawer,
-  type FederatedDrawerLink,
-} from "@/components/nav/FederatedNavDrawer";
+import { useAccountRevealOptional } from "@/components/nav/AccountRevealProvider";
 import { NavPressButton } from "@/components/nav/NavPressButton";
 import { NetworkContextRibbon } from "@/components/nav/NetworkContextRibbon";
 import { NetworkDivider } from "@/components/nav/NetworkDivider";
@@ -33,7 +30,6 @@ import {
   isMarketplacePath,
   isNetworkPath,
   isOfficePath,
-  isProfilePath,
   isProWorkspacePath,
   isSettingsPath,
   isSuitesPath,
@@ -59,23 +55,14 @@ export default function GlobalNav() {
   const { role, setRole } = useApp();
   const { user, isLoggedIn } = useAuth();
   const pathname = usePathname();
+  const reveal = useAccountRevealOptional();
   const isProAccount = mayUseStoryPro(user?.purpose, user?.kind);
   const isOfficeAccount = mayManageBrokerage(user?.purpose);
   const isPro = isProAccount && role === "professional";
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerPath, setDrawerPath] = useState(pathname);
   const archieEntryHref = useArchieEntryHref();
   const headerState = useLivingHeader(true);
   useVisualViewportInset();
   const dockId = primaryDockId(pathname);
-
-  // Close the mobile drawer when the route changes (render-time adjust).
-  if (drawerPath !== pathname) {
-    setDrawerPath(pathname);
-    if (drawerOpen) setDrawerOpen(false);
-  }
-
-  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
   const isHome = dockId === "home";
   const archie = NAVIGATION_NETWORKS.archie;
@@ -83,78 +70,7 @@ export default function GlobalNav() {
   const showArchieNode = isPro && isLoggedIn;
   const isSellerPath = pathname.startsWith("/seller");
   const settingsHref = settingsEntryHref(pathname ?? "/");
-
-  const hostLinks = useMemo(() => {
-    const links: FederatedDrawerLink[] = [];
-    if (isHome) {
-      links.push(
-        {
-          href: "/marketplace?q=Lufkin%2C%20TX&intent=sale",
-          label: "Buy",
-          active: false,
-        },
-        {
-          href: "/rent",
-          label: "Rent",
-          active: false,
-        },
-        { href: "/seller", label: "Sell", active: false },
-        {
-          href: "/network",
-          label: "Agents",
-          active: isNetworkPath(pathname),
-        },
-      );
-    } else {
-      links.push({
-        href: "/marketplace",
-        label: "Marketplace",
-        active: isMarketplacePath(pathname),
-      });
-      if (isOfficeAccount && isLoggedIn) {
-        links.push({
-          href: "/office",
-          label: "Office",
-          active: isOfficePath(pathname),
-        });
-      }
-      if (isPro && isLoggedIn) {
-        links.push(
-          {
-            href: "/portal",
-            label: "Story Pro",
-            active: isProWorkspacePath(pathname),
-          },
-          {
-            href: "/network",
-            label: "Network",
-            active: isNetworkPath(pathname),
-          },
-        );
-      } else {
-        links.push(
-          {
-            href: "/home",
-            label: "My Home",
-            active: pathname === "/home" || Boolean(pathname?.startsWith("/home/")),
-          },
-          {
-            href: "/saved",
-            label: "Suites",
-            active: isSuitesPath(pathname),
-          },
-        );
-      }
-    }
-    if (isLoggedIn) {
-      links.push({
-        href: settingsHref,
-        label: "Settings",
-        active: isSettingsPath(pathname),
-      });
-    }
-    return links;
-  }, [isHome, isLoggedIn, isOfficeAccount, isPro, pathname, settingsHref]);
+  const drawerOpen = Boolean(reveal?.open);
 
   if (isSellerPath) {
     return null;
@@ -171,16 +87,32 @@ export default function GlobalNav() {
           paddingTop: "env(safe-area-inset-top, 0px)",
         }}
       >
-        {/* Mobile: menu left · brand center · actions right (Instagram placement) */}
-        <NavPressButton
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink transition-colors hover:text-gold xl:hidden"
-          aria-label="Open network menu"
-          aria-expanded={drawerOpen}
-          traceName="open-menu"
-          onClick={() => setDrawerOpen(true)}
-        >
-          <Menu className="h-5 w-5" />
-        </NavPressButton>
+        {/* Mobile: avatar/menu left opens unified account reveal (X-style) */}
+        {isLoggedIn && user ? (
+          <NavPressButton
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink transition-colors hover:text-gold xl:hidden"
+            aria-label="Open account menu"
+            aria-expanded={drawerOpen}
+            aria-controls="account-reveal-menu"
+            traceName="open-account-reveal"
+            onClick={() => reveal?.openReveal()}
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy text-xs text-paper ring-1 ring-gold/40">
+              {user.initials}
+            </span>
+          </NavPressButton>
+        ) : (
+          <NavPressButton
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink transition-colors hover:text-gold xl:hidden"
+            aria-label="Open account menu"
+            aria-expanded={drawerOpen}
+            aria-controls="account-reveal-menu"
+            traceName="open-account-reveal"
+            onClick={() => reveal?.openReveal()}
+          >
+            <Menu className="h-5 w-5" />
+          </NavPressButton>
+        )}
 
         <Link
           href="/"
@@ -219,10 +151,7 @@ export default function GlobalNav() {
               >
                 Buy
               </NavLink>
-              <NavLink
-                href="/rent"
-                active={false}
-              >
+              <NavLink href="/rent" active={false}>
                 Rent
               </NavLink>
               <NavLink href="/seller" active={false}>
@@ -241,10 +170,7 @@ export default function GlobalNav() {
                 Marketplace
               </NavLink>
               {isOfficeAccount && isLoggedIn ? (
-                <NavLink
-                  href="/office"
-                  active={isOfficePath(pathname)}
-                >
+                <NavLink href="/office" active={isOfficePath(pathname)}>
                   Office
                 </NavLink>
               ) : null}
@@ -253,10 +179,7 @@ export default function GlobalNav() {
                   <NavLink href="/portal" active={isProWorkspacePath(pathname)}>
                     Story Pro
                   </NavLink>
-                  <NavLink
-                    href="/network"
-                    active={isNetworkPath(pathname)}
-                  >
+                  <NavLink href="/network" active={isNetworkPath(pathname)}>
                     Network
                   </NavLink>
                 </>
@@ -264,14 +187,14 @@ export default function GlobalNav() {
                 <>
                   <NavLink
                     href="/home"
-                    active={pathname === "/home" || Boolean(pathname?.startsWith("/home/"))}
+                    active={
+                      pathname === "/home" ||
+                      Boolean(pathname?.startsWith("/home/"))
+                    }
                   >
                     My Home
                   </NavLink>
-                  <NavLink
-                    href="/saved"
-                    active={isSuitesPath(pathname)}
-                  >
+                  <NavLink href="/saved" active={isSuitesPath(pathname)}>
                     Suites
                   </NavLink>
                 </>
@@ -337,16 +260,17 @@ export default function GlobalNav() {
               >
                 <Settings className="h-5 w-5" />
               </Link>
+              {/* Desktop keeps profile link; phone avatar is the left reveal trigger */}
               <Link
                 href="/profile"
-                className="flex h-10 items-center gap-2 rounded-full pl-1 pr-1 font-bold text-navy sm:border sm:border-hairline sm:bg-[color-mix(in_srgb,var(--gold)_28%,var(--paper))] sm:pr-3"
+                className="hidden h-10 items-center gap-2 rounded-full border border-hairline bg-[color-mix(in_srgb,var(--gold)_28%,var(--paper))] pl-1 pr-3 font-bold text-navy xl:flex"
                 aria-label="Profile"
                 title={accountLabel(user)}
               >
                 <span className="flex h-8 w-8 items-center justify-center rounded-full bg-navy text-xs text-paper ring-1 ring-gold/40">
                   {user.initials}
                 </span>
-                <span className="hidden flex-col leading-tight xl:flex">
+                <span className="flex flex-col leading-tight">
                   <span className="max-w-[110px] truncate text-xs">
                     {user.name.split(" ")[0]}
                   </span>
@@ -373,16 +297,6 @@ export default function GlobalNav() {
           <NetworkContextRibbon />
         </Suspense>
       ) : null}
-
-      <Suspense fallback={null}>
-        <FederatedNavDrawer
-          open={drawerOpen}
-          onClose={closeDrawer}
-          hostLinks={hostLinks}
-          showArchie={Boolean(showArchieNode)}
-          archieEntryHref={archieEntryHref}
-        />
-      </Suspense>
 
       <NavIntentSettler />
 

@@ -264,6 +264,30 @@ html[data-role="professional"] {
   }
 }
 
+/* Account reveal — X-style left drawer; surface slides as one unit (no new borders/trim) */
+.story-account-reveal-menu {
+  background: var(--env-0);
+  color: var(--ink);
+}
+.story-account-reveal-surface {
+  /* Containing block for fixed header/dock so they slide with the page */
+  isolation: isolate;
+}
+html[data-account-reveal] .story-account-reveal-surface {
+  overflow: hidden;
+  /* Clip content to animated left corner radius — no decorative shadow */
+  box-shadow: none;
+}
+.story-account-reveal-dim {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  .story-account-reveal-surface {
+    transition: none !important;
+  }
+}
+
 @layer base {
   html {
     color-scheme: dark;
