@@ -273,7 +273,9 @@ html[data-role="professional"] {
   /* Containing block for fixed header/dock so they slide with the page */
   isolation: isolate;
 }
-html[data-account-reveal] .story-account-reveal-surface {
+/* "edge" is a pre-lock claim for SwipeBack gating — do not clip yet */
+html[data-account-reveal="open"] .story-account-reveal-surface,
+html[data-account-reveal="busy"] .story-account-reveal-surface {
   overflow: hidden;
   /* Clip content to animated left corner radius — no decorative shadow */
   box-shadow: none;

@@ -28,6 +28,21 @@ export const ACCOUNT_REVEAL_VELOCITY_CLOSE = 0.45;
 /** Vertical cancel while dragging the open surface. */
 export const ACCOUNT_REVEAL_VERTICAL_CANCEL_PX = 56;
 
+/**
+ * Left-edge exclusive zone (px) for swipe-to-open.
+ * Matches Story Continuum swipe-back edge so one thin strip owns the gesture.
+ */
+export const ACCOUNT_REVEAL_EDGE_OPEN_PX = 28;
+
+/** Horizontal lock before open drag mutates progress (avoids stealing map pan). */
+export const ACCOUNT_REVEAL_EDGE_LOCK_PX = 12;
+
+/** Commit open when dragged this fraction of the open width. */
+export const ACCOUNT_REVEAL_OPEN_THRESHOLD = 0.35;
+
+/** px/ms — decisive rightward flick opens. */
+export const ACCOUNT_REVEAL_VELOCITY_OPEN = 0.45;
+
 export type AccountRevealProgress = number; // 0 closed … 1 open
 
 export function revealTranslatePx(
@@ -69,4 +84,31 @@ export function shouldCloseReveal(opts: {
   if (opts.velocityPxPerMs <= -ACCOUNT_REVEAL_VELOCITY_CLOSE) return true;
   if (opts.velocityPxPerMs >= ACCOUNT_REVEAL_VELOCITY_CLOSE) return false;
   return next <= ACCOUNT_REVEAL_CLOSE_THRESHOLD;
+}
+
+/**
+ * After a left-edge drag while closed: open or snap shut.
+ * dx is finger delta (positive = drag right toward open).
+ */
+export function shouldOpenReveal(opts: {
+  progress: number;
+  dx: number;
+  velocityPxPerMs: number;
+  viewportWidth: number;
+}): boolean {
+  const openPx = opts.viewportWidth * ACCOUNT_REVEAL_OPEN_FRACTION;
+  if (openPx <= 0) return false;
+  const draggedOpen = opts.dx > 0 ? opts.dx / openPx : 0;
+  const next = clamp01(opts.progress + draggedOpen);
+  if (opts.velocityPxPerMs >= ACCOUNT_REVEAL_VELOCITY_OPEN) return true;
+  if (opts.velocityPxPerMs <= -ACCOUNT_REVEAL_VELOCITY_OPEN) return false;
+  return next >= ACCOUNT_REVEAL_OPEN_THRESHOLD;
+}
+
+/** True when the touch began in the left-edge open strip. */
+export function isAccountRevealEdgeStart(
+  clientX: number,
+  edgePx: number = ACCOUNT_REVEAL_EDGE_OPEN_PX,
+): boolean {
+  return clientX >= 0 && clientX <= edgePx;
 }
