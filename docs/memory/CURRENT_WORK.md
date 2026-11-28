@@ -5,6 +5,7 @@
 
 ## In progress
 
+- Native iOS SwiftUI migration (SHCS-54): isolated `native-ios/` scaffold (`app.storyhome.native`) + architecture audit/parity docs in Project store. Capacitor PR 298 stays. Bearer JWT accepted by `getServerSupabase`. **Cannot build/sign iOS on Linux cloud VM** — Mac/Xcode device proof still required.
 - Archie Market Study + Prospects tiles (SHCS-51, founder GO 2026-11-28): logo opens map (no research-mode stack); Draw Market Frame = one freehand path; save → Market Study (snap + reopen); Farms/Vault destinations retired with redirect; Archie tiles Research · Market Study · Prospect. Same backends.
 - Anchor bottom nav to viewport (SHCS-50): dock was riding mid-page over County Stories because transform + overflow shared one node; chrome is now outside the reveal scroll pane so the dock stays at the surface bottom + safe-area while content scrolls behind; drawer slide unchanged. Builds on #329–#332.
 - Drawer gestures + bottom nav structure (SHCS-49): swipe-open start = leftmost 33% usable width (intentional horizontal lock; no blocking overlay); conflicts (map/carousel/draw/slider/Continuum back) → avatar or narrow edge; dock overlays content; whole surface (incl. dock) slides; no blue account outline on open. Builds on #329–#331.
