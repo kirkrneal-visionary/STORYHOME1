@@ -300,7 +300,7 @@ export function ShiStudyVaultView({
             </div>
           ) : error && folders.length === 0 ? (
             <p className="mt-6 text-sm text-ink">
-              Folders could not load. This is not an empty vault.
+              Folders could not load. This is not an empty Market Study.
             </p>
           ) : folders.length === 0 ? (
             <p className="mt-6 text-sm text-[var(--muted)]">

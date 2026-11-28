@@ -53,6 +53,8 @@ assert.match(panel, /Market Study/);
 assert.doesNotMatch(panel, /Save as Farm/);
 assert.doesNotMatch(panel, /Save to Vault/);
 assert.doesNotMatch(panel, /Box · Freehand · Radius/);
+assert.doesNotMatch(panel, /Draw a Box, Freehand, or Radius/);
+assert.match(panel, /Draw a Market Frame on the map/);
 
 const map = read("src/components/broker/intelligence/ShiResearchMap.tsx");
 assert.match(map, /data-map-draw-path="freehand"/);

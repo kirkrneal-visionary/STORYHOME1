@@ -324,7 +324,7 @@ export function ShiMarketFramesPanel({
             <div className="flex h-full min-h-[140px] flex-col items-center justify-center px-4 text-center">
               <p className="text-sm font-semibold text-ink">Market data</p>
               <p className="mt-1 max-w-sm text-xs text-[var(--muted)]">
-                Draw a Box, Freehand, or Radius · select the frame · hit Analyze.
+                Draw a Market Frame on the map · select the frame · hit Analyze.
                 Parcel counts, area value, and the parcel list land here.
               </p>
             </div>
