@@ -226,6 +226,19 @@ assert.match(pkg, /test:research-workspace/);
 {
   const r = spawnSync(
     process.execPath,
+    ["scripts/test-archie-research-destinations.mjs"],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(
+    r.status,
+    0,
+    `archie-research-destinations\n${r.stdout}\n${r.stderr}`,
+  );
+}
+
+{
+  const r = spawnSync(
+    process.execPath,
     ["--experimental-strip-types", "scripts/test-research-map-paint.ts"],
     { cwd: root, encoding: "utf8" },
   );

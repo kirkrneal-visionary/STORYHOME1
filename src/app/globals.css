@@ -2027,8 +2027,23 @@ html[data-research-live][data-workspace-layout="sheet"] .story-bottom-dock {
 [data-workspace-layout="sheet"] [data-map-bottom-chrome] {
   bottom: calc(var(--sheet-h) + 0.7rem) !important;
 }
+[data-map-chrome-dock] {
+  align-items: stretch;
+}
+[data-map-chrome-actions] {
+  align-self: center;
+}
+[data-research-destinations] {
+  width: 100%;
+}
 [data-workspace-layout="sheet"] [data-map-hint][data-map-hint-kind="idle"] {
   display: none;
+}
+/* Basemap / layers now live inside the Map panel above the dock. */
+[data-research-workspace] [data-map-panel="map"] [data-map-basemap],
+[data-research-workspace] [data-map-panel="map"] [data-map-layers] {
+  top: auto;
+  max-width: none;
 }
 
 /* Phone + home-screen app: keep the land, shrink chrome. */
