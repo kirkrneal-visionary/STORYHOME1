@@ -75,6 +75,8 @@ export function SwipeBack() {
 
     const onStart = (e: TouchEvent) => {
       if (locked.current || e.touches.length !== 1) return;
+      // Account reveal owns the surface while open — never steal iOS back.
+      if (document.documentElement.getAttribute("data-account-reveal")) return;
       const t = e.touches[0];
       if (!t || t.clientX > edge) return;
       if (isInteractiveTarget(e.target)) return;

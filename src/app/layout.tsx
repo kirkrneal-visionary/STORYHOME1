@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import GlobalNav from "@/components/GlobalNav";
 import Footer from "@/components/Footer";
 import { AppShell } from "@/components/motion/AppShell";
+import { AccountRevealShell } from "@/components/nav/AccountRevealShell";
 import { Providers } from "@/components/Providers";
 import "./globals.css";
 
@@ -42,9 +43,11 @@ export default function RootLayout({
       </head>
       <body className="antialiased">
         <Providers>
-          <GlobalNav />
-          <AppShell>{children}</AppShell>
-          <Footer />
+          <AccountRevealShell>
+            <GlobalNav />
+            <AppShell>{children}</AppShell>
+            <Footer />
+          </AccountRevealShell>
         </Providers>
       </body>
     </html>
