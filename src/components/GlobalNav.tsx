@@ -1,6 +1,5 @@
 "use client";
 
-import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -17,7 +16,6 @@ import { useApp } from "@/components/AppContext";
 import { useAuth } from "@/components/AuthContext";
 import { useAccountRevealOptional } from "@/components/nav/AccountRevealProvider";
 import { NavPressButton } from "@/components/nav/NavPressButton";
-import { NetworkContextRibbon } from "@/components/nav/NetworkContextRibbon";
 import { NetworkDivider } from "@/components/nav/NetworkDivider";
 import { NetworkNode } from "@/components/nav/NetworkNode";
 import { NavIntentSettler, PrimaryNavLink } from "@/components/nav/PrimaryNavLink";
@@ -299,12 +297,6 @@ export default function GlobalNav() {
           )}
         </div>
       </nav>
-
-      {archieActive ? (
-        <Suspense fallback={null}>
-          <NetworkContextRibbon />
-        </Suspense>
-      ) : null}
 
       <NavIntentSettler />
 

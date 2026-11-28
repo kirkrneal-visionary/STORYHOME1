@@ -23,7 +23,7 @@ export type NetworkDefinition = {
   href: string;
   /** Paths that activate this network node */
   matchPrefixes: string[];
-  /** Context ribbon / sub-nav links */
+  /** Account-reveal Archie destinations (Research · Market Study · Prospect). */
   modules: NetworkLink[];
 };
 
@@ -33,8 +33,8 @@ export const GLOBAL_NAV_HEIGHT_PX = 72;
 /** Floating phone bottom nav clearance — keep in sync with --story-bottom-clearance. */
 export const STORY_BOTTOM_CLEARANCE_PX = 76;
 
-/** Archie context ribbon height (px) — keep in sync with --story-archie-ribbon-h. */
-export const ARCHIE_RIBBON_HEIGHT_PX = 44;
+/** @deprecated Fixed Archie ribbon removed — page tiles replace it. Kept at 0. */
+export const ARCHIE_RIBBON_HEIGHT_PX = 0;
 
 export const NAVIGATION_NETWORKS: Record<NetworkId, NetworkDefinition> = {
   storyhome: {

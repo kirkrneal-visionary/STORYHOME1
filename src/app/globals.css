@@ -105,16 +105,15 @@
   --space-section: 1.25rem;
   --control-min: 2.75rem;
 
-  /* Shell insets — living overlay header + floating bottom nav + Archie ribbon */
+  /* Shell insets — living overlay header + floating bottom nav (Archie ribbon retired) */
   --story-header-h-full: 72px;
   --story-header-h: 72px;
-  --story-archie-ribbon-h: 2.75rem;
+  /* Kept at 0 so legacy calc() sites stay valid; no fixed Archie sub-menu. */
+  --story-archie-ribbon-h: 0px;
   --story-safe-top: calc(var(--story-header-h) + env(safe-area-inset-top, 0px));
   --story-bottom-clearance: calc(4.75rem + env(safe-area-inset-bottom, 0px));
   --story-bottom-nav-h: 3.35rem;
-  --story-workspace-top: calc(
-    var(--story-safe-top) + var(--story-archie-ribbon-h)
-  );
+  --story-workspace-top: var(--story-safe-top);
 
   /* STORY-FEEL-WAVE-1 — material system */
   --radius-sm: 0.5rem;
@@ -2059,8 +2058,7 @@ html[data-research-live] .story-living-tagline {
 html[data-map-expanded] [data-research-workspace] {
   top: env(safe-area-inset-top, 0px);
 }
-html[data-map-expanded] .story-overlay-header,
-html[data-map-expanded] [aria-label="Archie's Intelligence modules"] {
+html[data-map-expanded] .story-overlay-header {
   opacity: 0;
   pointer-events: none;
 }
@@ -2080,7 +2078,6 @@ html[data-research-live] [data-research-workspace][data-workspace-layout="sheet"
   box-shadow: none !important;
 }
 html[data-research-live][data-workspace-layout="sheet"] .story-overlay-header,
-html[data-research-live][data-workspace-layout="sheet"] [aria-label="Archie's Intelligence modules"],
 html[data-research-live][data-workspace-layout="sheet"] .story-bottom-dock {
   display: none !important;
 }

@@ -73,11 +73,13 @@ assert.doesNotMatch(link, /onTouchStart/);
 const css = read("src/app/globals.css");
 assert.match(css, /\.story-nav-hit/);
 assert.match(css, /touch-action:\s*manipulation/);
-assert.match(css, /--story-archie-ribbon-h:\s*2\.75rem/);
+assert.match(css, /--story-archie-ribbon-h:\s*0px/);
 
-const ribbon = read("src/components/nav/NetworkContextRibbon.tsx");
-assert.match(ribbon, /min-h-11/);
-assert.doesNotMatch(ribbon, /h-8 shrink-0/);
+const tiles = read(
+  "src/components/broker/intelligence/ArchieModuleTiles.tsx",
+);
+assert.match(tiles, /min-h-11/);
+assert.doesNotMatch(tiles, /h-8 shrink-0/);
 
 const bar = read("src/components/broker/intelligence/ShiWorkspaceBar.tsx");
 assert.match(bar, /NavPressButton/);

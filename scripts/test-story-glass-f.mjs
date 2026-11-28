@@ -10,19 +10,21 @@ const root = process.cwd();
 const read = (rel) => readFileSync(join(root, rel), "utf8");
 
 const css = read("src/app/globals.css");
-assert.match(css, /--story-archie-ribbon-h:\s*2\.75rem/);
+assert.match(css, /--story-archie-ribbon-h:\s*0px/);
+assert.match(css, /--story-workspace-top:\s*var\(--story-safe-top\)/);
 
 const portal = read("src/components/broker/BrokerPortal.tsx");
-assert.match(portal, /--story-archie-ribbon-h/);
-assert.match(portal, /--story-header-h|--story-safe-top/);
+assert.match(portal, /--story-safe-top/);
+assert.doesNotMatch(portal, /--story-archie-ribbon-h/);
 assert.doesNotMatch(portal, /pt-\[128px\]/);
 
-const ribbon = read("src/components/nav/NetworkContextRibbon.tsx");
-assert.match(ribbon, /story-glass/);
-assert.match(ribbon, /--story-header-h|--story-safe-top/);
-assert.match(ribbon, /--story-archie-ribbon-h/);
-assert.doesNotMatch(ribbon, /top-\[72px\]/);
-assert.doesNotMatch(ribbon, /navy-deep\)_92%/);
+const tiles = read(
+  "src/components/broker/intelligence/ArchieModuleTiles.tsx",
+);
+assert.match(tiles, /data-archie-module-tiles/);
+assert.match(tiles, /min-h-11/);
+assert.doesNotMatch(tiles, /top-\[72px\]/);
+assert.doesNotMatch(tiles, /navy-deep\)_92%/);
 
 const researchMap = read(
   "src/components/broker/intelligence/ShiResearchMap.tsx",

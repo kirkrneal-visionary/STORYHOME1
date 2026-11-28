@@ -146,11 +146,11 @@ export function BrokerPortal({ initialTab }: BrokerPortalProps = {}) {
         liveWorkspace
           ? "relative min-h-[100dvh] p-0"
           : "min-h-dvh px-4 pb-[var(--story-bottom-clearance)] md:px-6",
-        /* Living header + Archie ribbon when in Intelligence */
+        /* Living header only — Archie ribbon retired; tiles live in workspace */
         liveWorkspace
           ? null
           : inArchie
-            ? "pt-[calc(var(--story-safe-top)+var(--story-archie-ribbon-h)+0.75rem)]"
+            ? "pt-[calc(var(--story-safe-top)+0.75rem)]"
             : "pt-[calc(var(--story-safe-top)+1.5rem)]",
       )}
     >

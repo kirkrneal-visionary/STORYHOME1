@@ -59,12 +59,10 @@ const hook = read("src/hooks/useVisualViewportInset.ts");
 assert.match(hook, /visualViewport/);
 assert.doesNotMatch(hook, /34px|iPhone|100px/);
 
-/* Mode stack retired — Archie living inset under ribbon is on BrokerPortal. */
+/* Mode stack + Archie ribbon retired — living inset under header on BrokerPortal. */
 const portal = read("src/components/broker/BrokerPortal.tsx");
-assert.match(
-  portal,
-  /story-safe-top\)\+var\(--story-archie-ribbon-h\)/,
-);
+assert.match(portal, /story-safe-top\)\+0\.75rem/);
+assert.doesNotMatch(portal, /story-archie-ribbon-h/);
 
 const unsaved = read("src/lib/motion/unsaved.ts");
 assert.match(unsaved, /data-unsaved/);

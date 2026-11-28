@@ -152,6 +152,7 @@
     "test:archie-parcel-sheet": "node scripts/test-archie-parcel-sheet.mjs",
     "test:archie-research-destinations": "node scripts/test-archie-research-destinations.mjs",
     "test:archie-market-study": "node scripts/test-archie-market-study.mjs",
+    "test:archie-tiles-strip": "node scripts/test-archie-tiles-strip.mjs",
     "test:archie-intelligence-p1": "node scripts/test-archie-intelligence-p1.mjs",
     "test:archie-intelligence-p2": "node scripts/test-archie-intelligence-p2.mjs",
     "test:archie-intelligence-p3": "node scripts/test-archie-intelligence-p3.mjs",
