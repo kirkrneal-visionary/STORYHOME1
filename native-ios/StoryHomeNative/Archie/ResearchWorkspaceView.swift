@@ -21,6 +21,9 @@ enum ResearchDestination: String, CaseIterable, Identifiable {
 enum PropertyDetailRow: String, CaseIterable, Identifiable {
   case ownership
   case values
+  case roadsTraffic
+  case analysis
+  case sources
 
   var id: String { rawValue }
 
@@ -28,6 +31,9 @@ enum PropertyDetailRow: String, CaseIterable, Identifiable {
     switch self {
     case .ownership: return "Ownership"
     case .values: return "Values & tax history"
+    case .roadsTraffic: return "Roads & traffic"
+    case .analysis: return "Analysis"
+    case .sources: return "Sources & updates"
     }
   }
 }
@@ -35,6 +41,30 @@ enum PropertyDetailRow: String, CaseIterable, Identifiable {
 enum MapChromePanel: Equatable {
   case map
   case tools
+}
+
+enum ResearchMapTool: String, CaseIterable, Identifiable {
+  case hand
+  case measure
+  case draw
+
+  var id: String { rawValue }
+
+  var label: String {
+    switch self {
+    case .hand: return "Hand"
+    case .measure: return "Measure"
+    case .draw: return "Draw"
+    }
+  }
+
+  var systemImage: String {
+    switch self {
+    case .hand: return "hand.draw"
+    case .measure: return "ruler"
+    case .draw: return "pencil.and.outline"
+    }
+  }
 }
 
 /// Research map shell closer to web: destinations, Map/Tools/Locate, sheet states.
@@ -63,6 +93,14 @@ struct ResearchWorkspaceView: View {
   @State private var prospectMsg: String?
   @State private var sheetPresented = false
   @State private var appliedExternalNonce = 0
+  @State private var flood: DeskFactDTO?
+  @State private var environment: EnvironmentDeskDTO?
+  @State private var utilities: UtilitiesFactDTO?
+  @State private var parcelIntel: ParcelIntelDTO?
+  @State private var parcelHonesty: String?
+  @State private var deskStatus: String?
+  @State private var selectedTool: ResearchMapTool = .hand
+  @State private var toolNote: String?
 
   private let api = StoryHomeAPIClient()
 
@@ -95,7 +133,7 @@ struct ResearchWorkspaceView: View {
       }
       .padding(.horizontal, 12)
       .padding(.top, 8)
-      .padding(.bottom, sheetPresented ? 8 : 96)
+      .padding(.bottom, sheetPresented ? 8 : 24)
     }
     .onChange(of: externalCameraNonce) { _, nonce in
       guard nonce != appliedExternalNonce, let focus = externalCameraFocus else { return }
@@ -250,16 +288,38 @@ struct ResearchWorkspaceView: View {
         .font(StoryHomeType.monoSection)
         .tracking(1.2)
         .foregroundStyle(StoryHomeColors.gold)
-      Text("Hand is on. Freehand Draw Market Frame and Measure land in a follow-up — Save as Market Study still works from a selected parcel.")
-        .font(StoryHomeType.meta)
-        .foregroundStyle(StoryHomeColors.muted)
-      Text("Hand")
-        .font(StoryHomeType.monoSection)
-        .foregroundStyle(StoryHomeColors.gold)
-        .padding(.horizontal, 12)
-        .frame(minHeight: 36)
-        .background(StoryHomeColors.navy)
-        .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+      HStack(spacing: 6) {
+        ForEach(ResearchMapTool.allCases) { tool in
+          Button {
+            selectedTool = tool
+            switch tool {
+            case .hand:
+              toolNote = nil
+            case .measure:
+              toolNote = "Measure (in/ft/yd/mi + sq ft/acres) lands with freehand Draw. Hand is on."
+            case .draw:
+              toolNote = "Freehand Draw Market Frame is a follow-up. Save as Market Study still works from a selected parcel."
+            }
+          } label: {
+            Label(tool.label, systemImage: tool.systemImage)
+              .font(StoryHomeType.monoSection)
+              .labelStyle(.titleAndIcon)
+              .foregroundStyle(
+                selectedTool == tool ? StoryHomeColors.gold : StoryHomeColors.paper.opacity(0.75)
+              )
+              .padding(.horizontal, 10)
+              .frame(minHeight: 40)
+              .background(selectedTool == tool ? StoryHomeColors.navy : StoryHomeColors.env2.opacity(0.9))
+              .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      if let toolNote {
+        Text(toolNote)
+          .font(StoryHomeType.caption)
+          .foregroundStyle(StoryHomeColors.muted)
+      }
     }
     .padding(10)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -393,6 +453,9 @@ struct ResearchWorkspaceView: View {
         if property.marketValue != nil || !property.values.isEmpty || property.landValue != nil {
           detailRow(.values)
         }
+        detailRow(.roadsTraffic)
+        detailRow(.analysis)
+        detailRow(.sources)
       }
 
       if let status {
@@ -519,8 +582,161 @@ struct ResearchWorkspaceView: View {
             .padding(.top, 4)
           }
         }
+      case .roadsTraffic:
+        roadsTrafficBody
+      case .analysis:
+        analysisBody
+      case .sources:
+        sourcesBody(property)
       }
     }
+    .task(id: detail) {
+      if detail == .roadsTraffic || detail == .analysis || detail == .sources {
+        await loadDeskFacts()
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var roadsTrafficBody: some View {
+    if let deskStatus {
+      Text(deskStatus)
+        .font(StoryHomeType.meta)
+        .foregroundStyle(StoryHomeColors.gold)
+    }
+    if let intel = parcelIntel {
+      if let why = intel.confidenceWhy {
+        Text(why)
+          .font(StoryHomeType.meta)
+          .foregroundStyle(StoryHomeColors.muted)
+      }
+      if let ft = intel.totalApproxFrontageFt, ft > 0 {
+        dataRow("Approx frontage", "\(Int(ft).formatted()) ft")
+      }
+      if intel.dualRoad == true {
+        dataRow("Dual road", "Likely")
+      }
+      if intel.cornerLikely == true {
+        dataRow("Corner", "Likely")
+      }
+      if let meters = intel.approxDistanceToIntersectionM {
+        dataRow("Approx to crossing", String(format: "%.0f m", meters))
+      }
+      ForEach(Array((intel.roads ?? []).prefix(6).enumerated()), id: \.offset) { _, road in
+        let name = road.routeId ?? "Road"
+        let aadt = road.aadt.map { "\(Int($0).formatted())/day" } ?? "—"
+        dataRow(name, aadt)
+      }
+    } else if deskStatus == nil {
+      Text("No mapped-road frontage on this parcel yet. Not a survey.")
+        .font(StoryHomeType.meta)
+        .foregroundStyle(StoryHomeColors.muted)
+    }
+    if let parcelHonesty {
+      Text(parcelHonesty)
+        .font(StoryHomeType.caption)
+        .foregroundStyle(StoryHomeColors.muted)
+    }
+  }
+
+  @ViewBuilder
+  private var analysisBody: some View {
+    if let flood, flood.userReveal == true, let headline = flood.headline {
+      evidenceBlock("Flood", headline: headline, detail: flood.detail, honesty: flood.honesty)
+    }
+    if let wetlands = environment?.wetlands, wetlands.userReveal == true, let headline = wetlands.headline {
+      evidenceBlock("Wetlands", headline: headline, detail: wetlands.detail, honesty: wetlands.honesty)
+    }
+    if let place = environment?.place, place.userReveal == true, let headline = place.headline {
+      evidenceBlock("Place", headline: headline, detail: place.detail, honesty: place.honesty)
+    }
+    if let school = environment?.schoolDistrict, school.userReveal == true, let headline = school.headline {
+      evidenceBlock("School district", headline: headline, detail: school.detail, honesty: school.honesty)
+    }
+    if let zoning = environment?.zoningContext, zoning.userReveal == true, let headline = zoning.headline {
+      evidenceBlock("Zoning", headline: headline, detail: zoning.detail, honesty: zoning.honesty)
+    }
+    if flood?.userReveal != true
+      && environment?.wetlands?.userReveal != true
+      && environment?.place?.userReveal != true
+    {
+      Text("No flood or environment facts to reveal on this point yet. Archie does not invent zoning districts.")
+        .font(StoryHomeType.meta)
+        .foregroundStyle(StoryHomeColors.muted)
+    }
+  }
+
+  @ViewBuilder
+  private func sourcesBody(_ property: PropertyDTO) -> some View {
+    if let freshness = property.freshness?.label {
+      dataRow("Data freshness", freshness)
+    }
+    let rows = utilityRows(utilities)
+    if rows.isEmpty {
+      Text("Utilities show PUCT water/sewer providers only. Unknown kinds are omitted.")
+        .font(StoryHomeType.meta)
+        .foregroundStyle(StoryHomeColors.muted)
+    } else {
+      ForEach(rows, id: \.label) { row in
+        VStack(alignment: .leading, spacing: 2) {
+          dataRow(row.label, row.provider)
+          if let detail = row.detail {
+            Text(detail)
+              .font(StoryHomeType.caption)
+              .foregroundStyle(StoryHomeColors.muted)
+          }
+        }
+      }
+      if let honesty = utilities?.honesty {
+        Text(honesty)
+          .font(StoryHomeType.caption)
+          .foregroundStyle(StoryHomeColors.muted)
+      }
+    }
+  }
+
+  private func evidenceBlock(_ label: String, headline: String, detail: String?, honesty: String?) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(label.uppercased())
+        .font(StoryHomeType.monoMeta)
+        .foregroundStyle(StoryHomeColors.gold)
+      Text(headline)
+        .font(StoryHomeType.propertyValue)
+        .foregroundStyle(StoryHomeColors.paper)
+      if let detail, !detail.isEmpty {
+        Text(detail)
+          .font(StoryHomeType.meta)
+          .foregroundStyle(StoryHomeColors.muted)
+      }
+      if let honesty, !honesty.isEmpty {
+        Text(honesty)
+          .font(StoryHomeType.caption)
+          .foregroundStyle(StoryHomeColors.muted)
+      }
+    }
+    .padding(.vertical, 6)
+  }
+
+  private func utilityRows(_ fact: UtilitiesFactDTO?) -> [(label: String, provider: String, detail: String?)] {
+    guard fact?.userReveal == true else { return [] }
+    var rows: [(label: String, provider: String, detail: String?)] = []
+    if let hit = (fact?.water ?? []).first(where: { !(($0.utility ?? $0.dba ?? "").isEmpty) })
+      ?? (fact?.water ?? []).first
+    {
+      let name = (hit.utility ?? hit.dba).flatMap { $0.isEmpty ? nil : $0 } ?? (hit.ccnNo.map { "CCN \($0)" } ?? "")
+      if !name.isEmpty {
+        rows.append(("Water", name, hit.ccnNo.map { "PUCT CCN \($0)" }))
+      }
+    }
+    if let hit = (fact?.sewer ?? []).first(where: { !(($0.utility ?? $0.dba ?? "").isEmpty) })
+      ?? (fact?.sewer ?? []).first
+    {
+      let name = (hit.utility ?? hit.dba).flatMap { $0.isEmpty ? nil : $0 } ?? (hit.ccnNo.map { "CCN \($0)" } ?? "")
+      if !name.isEmpty {
+        rows.append(("Sewer", name, hit.ccnNo.map { "PUCT CCN \($0)" }))
+      }
+    }
+    return rows
   }
 
   private var areaDestination: some View {
@@ -670,10 +886,50 @@ struct ResearchWorkspaceView: View {
       if payload.property == nil {
         status = payload.error ?? "No property record for this parcel."
       }
+      flood = nil
+      environment = nil
+      utilities = nil
+      parcelIntel = nil
+      parcelHonesty = nil
+      deskStatus = nil
     } catch {
       property = nil
       status = error.localizedDescription
     }
+  }
+
+  private func loadDeskFacts() async {
+    guard let token = auth.accessToken else { return }
+    let lat = property?.centroidLat ?? selected?.latitude
+    let lng = property?.centroidLng ?? selected?.longitude
+    let fips = property?.countyFips
+    guard let lat, let lng, let fips, !fips.isEmpty else {
+      deskStatus = "Need a county and a map point for this desk."
+      return
+    }
+    deskStatus = nil
+    async let locPayload = api.getParcelLocation(
+      accessToken: token,
+      propId: property?.propId ?? selected?.propId ?? "",
+      source: property?.source,
+      countyFips: fips,
+      lat: lat,
+      lng: lng
+    )
+    async let floodPayload = api.getFlood(accessToken: token, countyFips: fips, lat: lat, lng: lng)
+    async let envPayload = api.getEnvironment(accessToken: token, countyFips: fips, lat: lat, lng: lng)
+    async let utilPayload = api.getUtilities(accessToken: token, countyFips: fips, lat: lat, lng: lng)
+
+    do {
+      let payload = try await locPayload
+      parcelIntel = payload.intel
+      parcelHonesty = payload.honesty?.note
+    } catch {
+      if parcelIntel == nil { deskStatus = error.localizedDescription }
+    }
+    if let payload = try? await floodPayload { flood = payload.flood }
+    if let payload = try? await envPayload { environment = payload.environment }
+    if let payload = try? await utilPayload { utilities = payload.utilities }
   }
 
   private func saveStudy() async {

@@ -116,7 +116,114 @@ actor StoryHomeAPIClient {
     )
   }
 
+  func listSuites(accessToken: String) async throws -> SuitesPayload {
+    try await getFlexible(
+      baseURL.appendingPathComponent("api/suites"),
+      accessToken: accessToken
+    )
+  }
+
+  func getUtilities(
+    accessToken: String,
+    countyFips: String,
+    lat: Double,
+    lng: Double
+  ) async throws -> UtilitiesPayload {
+    try await getFlexible(
+      queryURL("api/shi/utilities", [
+        .init(name: "countyFips", value: countyFips),
+        .init(name: "lat", value: String(lat)),
+        .init(name: "lng", value: String(lng)),
+      ]),
+      accessToken: accessToken
+    )
+  }
+
+  func getFlood(
+    accessToken: String,
+    countyFips: String,
+    lat: Double,
+    lng: Double
+  ) async throws -> FloodPayload {
+    try await getFlexible(
+      queryURL("api/shi/flood", [
+        .init(name: "countyFips", value: countyFips),
+        .init(name: "lat", value: String(lat)),
+        .init(name: "lng", value: String(lng)),
+      ]),
+      accessToken: accessToken
+    )
+  }
+
+  func getEnvironment(
+    accessToken: String,
+    countyFips: String,
+    lat: Double,
+    lng: Double
+  ) async throws -> EnvironmentPayload {
+    try await getFlexible(
+      queryURL("api/shi/environment", [
+        .init(name: "countyFips", value: countyFips),
+        .init(name: "lat", value: String(lat)),
+        .init(name: "lng", value: String(lng)),
+      ]),
+      accessToken: accessToken
+    )
+  }
+
+  func getParcelLocation(
+    accessToken: String,
+    propId: String,
+    source: String?,
+    countyFips: String,
+    lat: Double,
+    lng: Double
+  ) async throws -> ParcelLocationPayload {
+    var items = [
+      URLQueryItem(name: "propId", value: propId),
+      URLQueryItem(name: "countyFips", value: countyFips),
+      URLQueryItem(name: "lat", value: String(lat)),
+      URLQueryItem(name: "lng", value: String(lng)),
+    ]
+    if let source, !source.isEmpty {
+      items.append(.init(name: "source", value: source))
+    }
+    return try await getFlexible(
+      queryURL("api/shi/corridors/parcel-location", items),
+      accessToken: accessToken
+    )
+  }
+
   // MARK: - HTTP
+
+  private func queryURL(_ path: String, _ items: [URLQueryItem]) -> URL {
+    var comps = URLComponents(
+      url: baseURL.appendingPathComponent(path),
+      resolvingAgainstBaseURL: false
+    )!
+    comps.queryItems = items
+    return comps.url!
+  }
+
+  private func getFlexible<T: Decodable>(_ url: URL, accessToken: String) async throws -> T {
+    var req = URLRequest(url: url)
+    req.httpMethod = "GET"
+    req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    req.setValue("application/json", forHTTPHeaderField: "Accept")
+    let (data, response) = try await session.data(for: req)
+    guard let http = response as? HTTPURLResponse else {
+      throw APIError(status: -1, message: "No HTTP response")
+    }
+    if !(200..<300).contains(http.statusCode) {
+      let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error
+        ?? String(data: data, encoding: .utf8)
+        ?? "Request failed"
+      throw APIError(status: http.statusCode, message: message)
+    }
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    return try decoder.decode(T.self, from: data)
+  }
 
   private func get<T: Decodable>(_ url: URL, accessToken: String) async throws -> T {
     var req = URLRequest(url: url)
@@ -517,4 +624,83 @@ struct DrawnBoundary: Encodable {
 struct LatLngDTO: Encodable {
   let lat: Double
   let lng: Double
+}
+
+struct SuitesPayload: Decodable {
+  let suites: [SuiteDTO]
+}
+
+struct SuiteDTO: Decodable, Identifiable {
+  let id: String
+  let name: String
+  let description: String?
+  let listingIds: [String]?
+}
+
+struct UtilitiesPayload: Decodable {
+  let utilities: UtilitiesFactDTO?
+}
+
+struct UtilitiesFactDTO: Decodable {
+  let userReveal: Bool?
+  let honesty: String?
+  let headline: String?
+  let water: [CcnHitDTO]?
+  let sewer: [CcnHitDTO]?
+}
+
+struct CcnHitDTO: Decodable {
+  let utility: String?
+  let dba: String?
+  let ccnNo: String?
+}
+
+struct FloodPayload: Decodable {
+  let flood: DeskFactDTO?
+}
+
+struct EnvironmentPayload: Decodable {
+  let environment: EnvironmentDeskDTO?
+}
+
+struct EnvironmentDeskDTO: Decodable {
+  let wetlands: DeskFactDTO?
+  let place: DeskFactDTO?
+  let schoolDistrict: DeskFactDTO?
+  let zoningContext: DeskFactDTO?
+}
+
+struct DeskFactDTO: Decodable {
+  let headline: String?
+  let detail: String?
+  let honesty: String?
+  let userReveal: Bool?
+  let zone: String?
+  let placeName: String?
+  let districtName: String?
+}
+
+struct ParcelLocationPayload: Decodable {
+  let intel: ParcelIntelDTO?
+  let honesty: ParcelHonestyDTO?
+}
+
+struct ParcelIntelDTO: Decodable {
+  let roads: [FrontageRoadDTO]?
+  let totalApproxFrontageFt: Double?
+  let dualRoad: Bool?
+  let cornerLikely: Bool?
+  let approxDistanceToIntersectionM: Double?
+  let confidence: String?
+  let confidenceWhy: String?
+}
+
+struct FrontageRoadDTO: Decodable {
+  let routeId: String?
+  let approxFrontageFt: Double?
+  let aadt: Double?
+}
+
+struct ParcelHonestyDTO: Decodable {
+  let note: String?
 }

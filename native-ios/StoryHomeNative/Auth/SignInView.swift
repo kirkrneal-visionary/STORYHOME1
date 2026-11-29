@@ -92,7 +92,7 @@ struct SignInView: View {
         .padding(.horizontal, 24)
 
         Spacer()
-        Text("Same accounts as the website · Native M1")
+        Text("Same accounts as the website")
           .font(StoryHomeType.caption)
           .foregroundStyle(StoryHomeColors.paper.opacity(0.45))
           .padding(.bottom, 24)

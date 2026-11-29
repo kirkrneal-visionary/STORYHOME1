@@ -4,19 +4,21 @@ Isolated native client. **Does not replace** the Capacitor shell on PR [#298](ht
 
 ## What this is
 
-Research parity slice on top of M1:
+Web-parity slice on top of Research:
 
 1. Supabase email/password sign-in (existing accounts)
 2. Secure session persist / refresh / sign-out (Keychain via supabase-swift)
-3. Tab navigation with independently preserved tab state
-4. Unified left reveal drawer
-5. Bottom dock viewport-anchored; content scrolls behind
+3. Tab navigation with independently preserved tab state — **opens on Home**, not Archie
+4. Unified left reveal drawer (Home, Marketplace, Story Pro or My Home/Suites, Archie cluster, Settings, Contact, Sign out)
+5. Bottom dock viewport-anchored; content scrolls behind. **Pro:** Home / Pro / Archie / Profile. **Consumer:** Home / Suites / Search / Profile. Dock hides on Research map (same as the website).
 6. Drawer + bottom dock move as one surface
 7. Story Home colors / identity (tokens + atmosphere aligned with the live site)
-8. Archie tiles **Research · Market Study · Prospect** against the **real** backend (Save as Market Study; no Farms/Vault re-split)
-9. Research map shell: Property | Area | Saved | Ask; Map / Tools / Locate; sheet detents
-10. Property Ownership / Values from `/api/shi/property`; Market Study list/reopen; Prospect list + Save Prospect
-11. MapLibre Map / Imagery / Hybrid + 3D pitch + DEM source (`/api/map/lidar/dem`)
+8. **Home** — “Find your next place in East Texas.”, Buy/Rent search, County Stories covers (publish stays off), city shortcuts, live listings
+9. **Search / Marketplace** — real `listings` rows (RLS public). **Pro** tab — My Listings for this login + Archie shortcuts
+10. **Profile** — `profiles.full_name` / phone / website / bio read+save; My Home (`homes`) and Suites (`/api/suites`)
+11. Archie tiles **Research · Market Study · Prospect** against the **real** backend (Save as Market Study; no Farms/Vault re-split)
+12. Research sheet: Property | Area | Saved | Ask; Map / Tools (Hand · Measure · Draw) / Locate; Ownership / Values / Roads & traffic / Analysis / Sources from `/api/shi/*`
+13. MapLibre Map / Imagery / Hybrid + 3D pitch + DEM source (`/api/map/lidar/dem`)
 
 Not a `WKWebView` wrapper of the website.
 
@@ -76,7 +78,7 @@ Website sessions stay cookie-based (`@supabase/ssr`). Native sends `Authorizatio
 
 Research map uses **MapLibre Native** first (not MapLibre GL JS in a web view). Parcel MVT: `{API_BASE_URL}/api/parcels/{z}/{x}/{y}`. Streets / imagery / DEM stay on Story Home launch-7 endpoints. Google satellite remains server-proxied (key never in the app).
 
-**Honest gaps vs web Research:** full OpenFreeMap liberty style JSON; freehand Draw Market Frame + Measure toolbox; MapLibre Native `MLNTerrain` mesh may need a Mac-side API rename after SPM resolve (pitch always tilts for 3D); Roads/Traffic/Analysis/Sources drill-ins and Ask Archie generative paths are not invented. See the architecture audit / internal research-parity report.
+**Honest gaps vs web:** full OpenFreeMap liberty style JSON; freehand Draw Market Frame + live Measure; MapLibre Native `MLNTerrain` mesh may need a Mac-side API rename after SPM resolve; marketplace map canvas; listing create/edit; Network directory; Ask Archie generative (out). See the architecture audit / internal web-parity report.
 
 ## Do not
 

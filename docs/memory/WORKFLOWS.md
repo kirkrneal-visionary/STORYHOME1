@@ -31,6 +31,6 @@ High-risk flows have contracts in `workflows/`. Everything else is inventoried o
 | Living Marks | Public bucket by design. |
 | Settings Wave 1–3 | Confirmed email before Pro cards (no 2FA since 2026-11-25); buyer preview is local; DB locks follow real purpose. |
 | Capacitor iPhone shell | Loads live site URL. Zoom lock is web viewport + 16px form floors (`layout.tsx`, `globals.css`); no TestFlight rebuild for that. Native shell lives on PR 298 until merged (`mobile/`, bundle `app.storyhome.mobile`). Do not delete until native is verified. |
-| Native iOS (SwiftUI) | Isolated M1 scaffold in `native-ios/` (bundle `app.storyhome.native`). Genuine native client — not a web view. Bearer JWT for `/api/*` via `getServerSupabase`. MapLibre Native first. Capacitor path stays until cutover. |
+| Native iOS (SwiftUI) | Isolated client in `native-ios/` (bundle `app.storyhome.native`). Genuine native — not a web view. Home / Search / Pro / Profile / Archie against the same backend (Bearer JWT + RLS). MapLibre Native first. Capacitor path stays until cutover. |
 
 Founder rationale that was not supplied is marked **unknown**.

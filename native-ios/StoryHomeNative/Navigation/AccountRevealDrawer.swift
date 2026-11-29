@@ -5,11 +5,18 @@ import SwiftUI
 struct AccountRevealDrawer: View {
   @Environment(AuthSessionStore.self) private var auth
   let activeTab: PrimaryTab
+  let activeArchie: ArchieModule
   let onClose: () -> Void
   let onSelectHome: () -> Void
-  let onSelectArchie: () -> Void
+  let onSelectMarketplace: () -> Void
+  let onSelectPro: () -> Void
+  let onSelectSuites: () -> Void
+  let onSelectMyHome: () -> Void
   let onSelectProfile: () -> Void
+  let onSelectArchie: (ArchieModule) -> Void
   let onSignOut: () -> Void
+
+  @State private var showContact = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -26,6 +33,33 @@ struct AccountRevealDrawer: View {
               active: activeTab == .home,
               action: onSelectHome
             )
+            drawerRow(
+              "Marketplace",
+              systemImage: "magnifyingglass",
+              active: activeTab == .marketplace,
+              action: onSelectMarketplace
+            )
+            if auth.mayUseStoryProChrome {
+              drawerRow(
+                "Story Pro",
+                systemImage: "briefcase",
+                active: activeTab == .pro,
+                action: onSelectPro
+              )
+            } else {
+              drawerRow(
+                "My Home",
+                systemImage: "house.fill",
+                active: activeTab == .myHome,
+                action: onSelectMyHome
+              )
+              drawerRow(
+                "Suites",
+                systemImage: "bookmark",
+                active: activeTab == .suites,
+                action: onSelectSuites
+              )
+            }
           }
 
           if auth.mayUseStoryProChrome {
@@ -43,25 +77,23 @@ struct AccountRevealDrawer: View {
               drawerRow(
                 "Archie Research",
                 mark: true,
-                active: activeTab == .archie,
-                action: onSelectArchie
+                active: activeTab == .archie && activeArchie == .research,
+                action: { onSelectArchie(.research) }
               )
               drawerRow(
                 "Market Study",
                 systemImage: "folder",
-                active: false,
-                indented: true
-              ) {
-                onSelectArchie()
-              }
+                active: activeTab == .archie && activeArchie == .marketStudy,
+                indented: true,
+                action: { onSelectArchie(.marketStudy) }
+              )
               drawerRow(
                 "Prospect",
                 systemImage: "bookmark",
-                active: false,
-                indented: true
-              ) {
-                onSelectArchie()
-              }
+                active: activeTab == .archie && activeArchie == .prospect,
+                indented: true,
+                action: { onSelectArchie(.prospect) }
+              )
             }
           }
         }
@@ -70,7 +102,10 @@ struct AccountRevealDrawer: View {
       }
 
       VStack(spacing: 2) {
-        drawerRow("Settings", systemImage: "gearshape") { onClose() }
+        drawerRow("Settings", systemImage: "gearshape", action: onSelectProfile)
+        drawerRow("Contact", systemImage: "envelope") {
+          showContact = true
+        }
         drawerRow(
           "Sign out",
           systemImage: "rectangle.portrait.and.arrow.right",
@@ -84,6 +119,11 @@ struct AccountRevealDrawer: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(StoryHomeColors.env1)
     .safeAreaPadding(.top, 8)
+    .sheet(isPresented: $showContact) {
+      ContactView()
+        .presentationDetents([.medium])
+        .presentationBackground(StoryHomeColors.env1)
+    }
   }
 
   private var identityHeader: some View {
@@ -106,7 +146,6 @@ struct AccountRevealDrawer: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    // No blue focus ring on open — matches web pointer-blur contract.
   }
 
   private var goldHairline: some View {
