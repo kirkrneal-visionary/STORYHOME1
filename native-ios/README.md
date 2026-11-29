@@ -4,7 +4,7 @@ Isolated native client. **Does not replace** the Capacitor shell on PR [#298](ht
 
 ## What this is
 
-Milestone 1 foundation:
+Research parity slice on top of M1:
 
 1. Supabase email/password sign-in (existing accounts)
 2. Secure session persist / refresh / sign-out (Keychain via supabase-swift)
@@ -13,8 +13,10 @@ Milestone 1 foundation:
 5. Bottom dock viewport-anchored; content scrolls behind
 6. Drawer + bottom dock move as one surface
 7. Story Home colors / identity (tokens + atmosphere aligned with the live site)
-8. One Archie journey against the **real** backend: select parcel → inspect research → save Market Study → reopen study
-9. Visual polish toward the live site: Account reveal + bottom dock language, branded Home/Market/Profile placeholders, Property sheet typography — **no new product scope**, not a `WKWebView` wrapper
+8. Archie tiles **Research · Market Study · Prospect** against the **real** backend (Save as Market Study; no Farms/Vault re-split)
+9. Research map shell: Property | Area | Saved | Ask; Map / Tools / Locate; sheet detents
+10. Property Ownership / Values from `/api/shi/property`; Market Study list/reopen; Prospect list + Save Prospect
+11. MapLibre Map / Imagery / Hybrid + 3D pitch + DEM source (`/api/map/lidar/dem`)
 
 Not a `WKWebView` wrapper of the website.
 
@@ -72,7 +74,9 @@ Website sessions stay cookie-based (`@supabase/ssr`). Native sends `Authorizatio
 
 ## MapLibre Native
 
-Research map uses **MapLibre Native** first (not MapLibre GL JS in a web view). Parcel MVT: `{API_BASE_URL}/api/parcels/{z}/{x}/{y}`. Streets / imagery / DEM stay on Story Home launch-7 endpoints. Google satellite remains server-proxied (key never in the app). See the architecture audit for replacements and gaps.
+Research map uses **MapLibre Native** first (not MapLibre GL JS in a web view). Parcel MVT: `{API_BASE_URL}/api/parcels/{z}/{x}/{y}`. Streets / imagery / DEM stay on Story Home launch-7 endpoints. Google satellite remains server-proxied (key never in the app).
+
+**Honest gaps vs web Research:** full OpenFreeMap liberty style JSON; freehand Draw Market Frame + Measure toolbox; MapLibre Native `MLNTerrain` mesh may need a Mac-side API rename after SPM resolve (pitch always tilts for 3D); Roads/Traffic/Analysis/Sources drill-ins and Ask Archie generative paths are not invented. See the architecture audit / internal research-parity report.
 
 ## Do not
 
