@@ -44,6 +44,8 @@ struct ResearchMapView: UIViewRepresentable {
   /// When false, UIKit map stops eating taps (account drawer reveal strip).
   var mapInteractionsEnabled: Bool = true
   var onLoadStateChange: ((ResearchMapLoadState) -> Void)?
+  /// True when DEM mesh (`setTerrain`) wired; false means pitch-only presentation.
+  var onTerrainMeshChange: ((Bool) -> Void)?
 
   struct ParcelPick {
     let propId: String
@@ -58,7 +60,11 @@ struct ResearchMapView: UIViewRepresentable {
   }
 
   func makeCoordinator() -> Coordinator {
-    Coordinator(onParcelPicked: onParcelPicked, onLoadStateChange: onLoadStateChange)
+    Coordinator(
+      onParcelPicked: onParcelPicked,
+      onLoadStateChange: onLoadStateChange,
+      onTerrainMeshChange: onTerrainMeshChange
+    )
   }
 
   func makeUIView(context: Context) -> MLNMapView {
@@ -91,6 +97,7 @@ struct ResearchMapView: UIViewRepresentable {
   func updateUIView(_ map: MLNMapView, context: Context) {
     context.coordinator.onParcelPicked = onParcelPicked
     context.coordinator.onLoadStateChange = onLoadStateChange
+    context.coordinator.onTerrainMeshChange = onTerrainMeshChange
     map.isUserInteractionEnabled = mapInteractionsEnabled
     context.coordinator.applyBasemap(basemap)
     context.coordinator.applyParcelsVisible(showParcels)
@@ -124,6 +131,7 @@ struct ResearchMapView: UIViewRepresentable {
   final class Coordinator: NSObject, MLNMapViewDelegate, CLLocationManagerDelegate {
     var onParcelPicked: (ParcelPick) -> Void
     var onLoadStateChange: ((ResearchMapLoadState) -> Void)?
+    var onTerrainMeshChange: ((Bool) -> Void)?
     weak var mapView: MLNMapView?
     var lastFocus: CameraFocus?
     var lastLocateRequestID = 0
@@ -135,6 +143,10 @@ struct ResearchMapView: UIViewRepresentable {
     private var pendingTerrain3D = false
     private var pendingExaggeration = 1.0
     private var pendingViewHeight = 0.42
+    /// Zoom when 3D was enabled — View height adjusts relative to this (web viewHeightAdjust).
+    private var terrainBaseZoom: Double?
+    private var terrainMeshWired = false
+    private var firstTerrainEnable = true
     private var loadWatch: Timer?
     private lazy var locationManager: CLLocationManager = {
       let manager = CLLocationManager()
@@ -145,10 +157,12 @@ struct ResearchMapView: UIViewRepresentable {
 
     init(
       onParcelPicked: @escaping (ParcelPick) -> Void,
-      onLoadStateChange: ((ResearchMapLoadState) -> Void)?
+      onLoadStateChange: ((ResearchMapLoadState) -> Void)?,
+      onTerrainMeshChange: ((Bool) -> Void)?
     ) {
       self.onParcelPicked = onParcelPicked
       self.onLoadStateChange = onLoadStateChange
+      self.onTerrainMeshChange = onTerrainMeshChange
     }
 
     func loadBundledStyle(on map: MLNMapView) {
@@ -266,20 +280,41 @@ struct ResearchMapView: UIViewRepresentable {
       map.isPitchEnabled = on
       map.isRotateEnabled = on
       if on {
-        let wired = enableTerrainIfPossible(on: map, exaggeration: exaggeration)
+        if terrainBaseZoom == nil {
+          terrainBaseZoom = map.zoomLevel
+        }
+        // Web reliefFor3dApply: first enable stays natural until mesh exists.
+        let appliedExaggeration: Double
+        if firstTerrainEnable {
+          appliedExaggeration = min(exaggeration, 1.0)
+        } else {
+          appliedExaggeration = exaggeration
+        }
+        let wired = enableTerrainIfPossible(on: map, exaggeration: appliedExaggeration)
+        if wired {
+          firstTerrainEnable = false
+        }
+        publishTerrainMesh(wired)
+
+        // View height → camera pitch only (never land elevation).
         let pitch = cameraPitch(viewHeight: viewHeight)
         if abs(map.camera.pitch - pitch) > 1.5 {
           let camera = map.camera
           camera.pitch = pitch
           map.setCamera(camera, animated: true)
         }
-        // Zoom nudge from View height (web viewHeightAdjust) — presentation only.
+
+        // View height → zoom nudge from the 3D entry zoom (web viewHeightAdjust).
         let zoomDelta = (0.5 - viewHeight) * 1.1
-        let targetZoom = max(8, min(17, map.zoomLevel + zoomDelta * 0.05))
-        _ = wired
-        _ = targetZoom
+        let targetZoom = max(8, min(17, (terrainBaseZoom ?? map.zoomLevel) + zoomDelta))
+        if abs(map.zoomLevel - targetZoom) > 0.08 {
+          map.setCenter(map.centerCoordinate, zoomLevel: targetZoom, animated: true)
+        }
       } else {
         disableTerrainIfPossible(on: map)
+        publishTerrainMesh(false)
+        terrainBaseZoom = nil
+        firstTerrainEnable = true
         if map.camera.pitch > 2 {
           let camera = map.camera
           camera.pitch = 0
@@ -288,7 +323,16 @@ struct ResearchMapView: UIViewRepresentable {
       }
     }
 
+    private func publishTerrainMesh(_ wired: Bool) {
+      guard wired != terrainMeshWired else { return }
+      terrainMeshWired = wired
+      DispatchQueue.main.async {
+        self.onTerrainMeshChange?(wired)
+      }
+    }
+
     private func cameraPitch(viewHeight: Double) -> CGFloat {
+      // Web cameraPitchForPreset("3d", viewHeight): base 54 + pitchDelta.
       let base: Double = 54
       let pitchDelta = (0.5 - viewHeight) * 10
       return CGFloat(min(64, max(22, base + pitchDelta)))
