@@ -41,6 +41,7 @@
 		AA4A0115C33C3300000002 /* AccountPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0115C33C3300000001 /* AccountPanels.swift */; };
 		SH75A001B0010000000002 /* ResearchMapGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = SH75A001B0010000000001 /* ResearchMapGeometry.swift */; };
 		SH75A002B0020000000002 /* ResearchTerrainBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = SH75A002B0020000000001 /* ResearchTerrainBridge.m */; };
+		SH76A001C0010000000002 /* MLNPaintExpr.swift in Sources */ = {isa = PBXBuildFile; fileRef = SH76A001C0010000000001 /* MLNPaintExpr.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -80,6 +81,7 @@
 		SH75A001B0010000000001 /* ResearchMapGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResearchMapGeometry.swift; sourceTree = "<group>"; };
 		SH75A002B0020000000001 /* ResearchTerrainBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ResearchTerrainBridge.m; sourceTree = "<group>"; };
 		SH75A002B0020000000003 /* ResearchTerrainBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ResearchTerrainBridge.h; sourceTree = "<group>"; };
+		SH76A001C0010000000001 /* MLNPaintExpr.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MLNPaintExpr.swift; sourceTree = "<group>"; };
 		SH75A003B0030000000001 /* StoryHomeNative-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "StoryHomeNative-Bridging-Header.h"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -128,6 +130,7 @@
 				F5061728394A5B6C7D8E9F0A /* MarketStudyListView.swift */,
 				1728394A5B6C7D8E9F0A1B2C /* ProspectsListView.swift */,
 				F4D119D4CD2B4135BB54850D /* ResearchMapView.swift */,
+				SH76A001C0010000000001 /* MLNPaintExpr.swift */,
 				SH75A001B0010000000001 /* ResearchMapGeometry.swift */,
 				SH75A002B0020000000003 /* ResearchTerrainBridge.h */,
 				SH75A002B0020000000001 /* ResearchTerrainBridge.m */,
@@ -335,6 +338,7 @@
 				E4F5061728394A5B6C7D8E9F /* MarketStudyListView.swift in Sources */,
 				061728394A5B6C7D8E9F0A1B /* ProspectsListView.swift in Sources */,
 				296B7B10356E4FDB87B09C1F /* ResearchMapView.swift in Sources */,
+				SH76A001C0010000000002 /* MLNPaintExpr.swift in Sources */,
 				SH75A001B0010000000002 /* ResearchMapGeometry.swift in Sources */,
 				SH75A002B0020000000002 /* ResearchTerrainBridge.m in Sources */,
 				844006F65E4A44DEB04AB4FE /* AuthSessionStore.swift in Sources */,

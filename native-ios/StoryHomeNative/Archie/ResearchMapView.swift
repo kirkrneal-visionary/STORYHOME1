@@ -511,7 +511,8 @@ struct ResearchMapView: UIViewRepresentable {
           identifier: measureLineId,
           source: style.source(withIdentifier: measureSourceId)!
         )
-        line.lineColor = NSExpression(forConstantValue: UIColor(StoryHomeColors.gold))
+        // Story Home gold #f5b71e — style-spec rgba (not bare UIColor; see MLNPaintExpr).
+        line.lineColor = MLNPaintExpr.rgba(245, 183, 30)
         line.lineWidth = NSExpression(forConstantValue: 2.2)
         style.addLayer(line)
       }
@@ -520,8 +521,8 @@ struct ResearchMapView: UIViewRepresentable {
           identifier: measurePointsId,
           source: style.source(withIdentifier: "\(measureSourceId)-pts")!
         )
-        circle.circleColor = NSExpression(forConstantValue: UIColor.white)
-        circle.circleStrokeColor = NSExpression(forConstantValue: UIColor(StoryHomeColors.navy))
+        circle.circleColor = MLNPaintExpr.rgba(255, 255, 255)
+        circle.circleStrokeColor = MLNPaintExpr.rgba(23, 51, 94) // navy #17335e
         circle.circleStrokeWidth = NSExpression(forConstantValue: 2)
         circle.circleRadius = NSExpression(forConstantValue: 5)
         style.addLayer(circle)
@@ -535,9 +536,7 @@ struct ResearchMapView: UIViewRepresentable {
           identifier: drawFillId,
           source: style.source(withIdentifier: drawSourceId)!
         )
-        fill.fillColor = NSExpression(
-          forConstantValue: UIColor(StoryHomeColors.gold).withAlphaComponent(0.22)
-        )
+        fill.fillColor = MLNPaintExpr.rgba(245, 183, 30, 0.22)
         style.addLayer(fill)
       }
       if style.layer(withIdentifier: drawLineId) == nil {
@@ -545,7 +544,7 @@ struct ResearchMapView: UIViewRepresentable {
           identifier: drawLineId,
           source: style.source(withIdentifier: drawSourceId)!
         )
-        line.lineColor = NSExpression(forConstantValue: UIColor(StoryHomeColors.gold))
+        line.lineColor = MLNPaintExpr.rgba(245, 183, 30)
         line.lineWidth = NSExpression(forConstantValue: 2.5)
         style.addLayer(line)
       }
@@ -558,11 +557,15 @@ struct ResearchMapView: UIViewRepresentable {
           source: style.source(withIdentifier: demSourceId)!
         )
         shade.hillshadeExaggeration = NSExpression(forConstantValue: 0.45)
-        shade.hillshadeShadowColor = NSExpression(
-          forConstantValue: UIColor(red: 0.12, green: 0.14, blue: 0.18, alpha: 1)
+        // hillshade-*-color is colorArray since MapLibre iOS 6.24; bare UIColor
+        // constants crash with -[UIDeviceRGBColor count] (maplibre-native#4453).
+        // One-element UIColor array is the documented Darwin workaround; rgba
+        // JSON also works via the conversion path — use both-safe array form.
+        shade.hillshadeShadowColor = MLNPaintExpr.colorArray(
+          UIColor(red: 0.12, green: 0.14, blue: 0.18, alpha: 1)
         )
-        shade.hillshadeHighlightColor = NSExpression(
-          forConstantValue: UIColor(red: 0.98, green: 0.96, blue: 0.9, alpha: 1)
+        shade.hillshadeHighlightColor = MLNPaintExpr.colorArray(
+          UIColor(red: 0.98, green: 0.96, blue: 0.9, alpha: 1)
         )
         shade.isVisible = false
         if let parcels = style.layer(withIdentifier: "parcels-line") {
