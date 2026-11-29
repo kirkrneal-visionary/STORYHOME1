@@ -212,13 +212,14 @@ struct HomeDrawMapView: UIViewRepresentable {
       }
       if style.layer(withIdentifier: fillId) == nil {
         let fill = MLNFillStyleLayer(identifier: fillId, source: style.source(withIdentifier: sourceId)!)
-        fill.fillColor = NSExpression(forConstantValue: UIColor(StoryHomeColors.gold).withAlphaComponent(0.22))
+        // Story Home gold — style-spec rgba (not bare UIColor; see MLNPaintExpr).
+        fill.fillColor = MLNPaintExpr.rgba(245, 183, 30, 0.22)
         fill.fillOpacity = NSExpression(forConstantValue: 1)
         style.addLayer(fill)
       }
       if style.layer(withIdentifier: lineId) == nil {
         let line = MLNLineStyleLayer(identifier: lineId, source: style.source(withIdentifier: sourceId)!)
-        line.lineColor = NSExpression(forConstantValue: UIColor(StoryHomeColors.gold))
+        line.lineColor = MLNPaintExpr.rgba(245, 183, 30)
         line.lineWidth = NSExpression(forConstantValue: 2.5)
         style.addLayer(line)
       }
