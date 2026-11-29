@@ -28,6 +28,42 @@ final class AuthSessionStore {
   var accessToken: String? { session?.accessToken }
   var email: String? { session?.user.email }
 
+  /// Display name for chrome — email local-part until a profile name field is ported.
+  var displayName: String {
+    guard let email else { return "Story Home" }
+    let local = email.split(separator: "@").first.map(String.init) ?? email
+    return local
+      .replacingOccurrences(of: ".", with: " ")
+      .replacingOccurrences(of: "_", with: " ")
+      .split(separator: " ")
+      .map { part in
+        guard let first = part.first else { return String(part) }
+        return String(first).uppercased() + part.dropFirst().lowercased()
+      }
+      .joined(separator: " ")
+  }
+
+  var initials: String {
+    let parts = displayName.split(separator: " ").prefix(2)
+    let letters = parts.compactMap { $0.first.map(String.init) }
+    if letters.isEmpty { return "SH" }
+    return letters.joined().uppercased()
+  }
+
+  /// Short account label for drawer / profile (mirrors web `accountLabel` / dock kind).
+  var accountKindLabel: String {
+    let purpose = profilePurpose ?? ""
+    let kind = profileKind ?? ""
+    if purpose == "managing_broker" { return "Office" }
+    if purpose == "other_professional" { return "Pro" }
+    if purpose == "individual_pro" { return "Pro" }
+    if kind == "broker" { return "Broker" }
+    if kind == "agent" || kind == "pro" { return "Pro" }
+    if kind == "seller" { return "Seller" }
+    if purpose == "consumer" || purpose.isEmpty { return "Consumer" }
+    return "Account"
+  }
+
   /// Story Pro gate mirrors server `mayUseStoryPro` intent for chrome only.
   /// Real API access is still enforced by `requireStoryPro` on the server.
   var mayUseStoryProChrome: Bool {

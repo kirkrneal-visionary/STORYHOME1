@@ -29,26 +29,34 @@ struct ArchieJourneyView: View {
 
       HStack {
         Button(action: openDrawer) {
-          Image(systemName: "person.crop.circle")
-            .font(.title2)
-            .foregroundStyle(StoryHomeColors.paper)
-            .padding(10)
-            .background(StoryHomeColors.env1.opacity(0.85))
+          StoryInitialsAvatar(initials: auth.initials, size: 32)
+            .padding(6)
+            .background(StoryHomeColors.env1.opacity(0.72))
             .clipShape(Circle())
         }
-        .padding(.leading, 16)
-        .padding(.top, 12)
+        .buttonStyle(.plain)
+        .padding(.leading, 12)
+        .padding(.top, 10)
+        // Avoid lingering blue focus ring while the reveal opens.
+        .simultaneousGesture(TapGesture().onEnded { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) })
 
         Spacer()
 
-        Text("Archie")
-          .font(.headline)
-          .foregroundStyle(StoryHomeColors.paper)
-          .padding(.top, 16)
+        HStack(spacing: 8) {
+          ArchieMarkView(size: 22)
+          Text("Archie")
+            .font(StoryHomeType.cardTitle)
+            .foregroundStyle(StoryHomeColors.paper)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(StoryHomeColors.env1.opacity(0.72))
+        .clipShape(Capsule(style: .continuous))
+        .padding(.top, 10)
 
         Spacer()
         Color.clear.frame(width: 44, height: 44)
-          .padding(.trailing, 16)
+          .padding(.trailing, 12)
       }
     }
     .sheet(isPresented: Binding(
@@ -59,85 +67,115 @@ struct ArchieJourneyView: View {
         .presentationDetents([.medium, .large], selection: $sheetDetent)
         .presentationDragIndicator(.visible)
         .presentationBackground(StoryHomeColors.env1)
+        .presentationCornerRadius(StoryHomeRadius.sheet)
     }
   }
 
   private var researchSheet: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 14) {
-        Text("Property")
-          .font(.title3.weight(.semibold))
-          .foregroundStyle(StoryHomeColors.paper)
+      VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 6) {
+          Text("PROPERTY")
+            .font(StoryHomeType.monoSection)
+            .tracking(1.4)
+            .foregroundStyle(StoryHomeColors.gold)
+          if let address = property?.situsAddress, !address.isEmpty {
+            Text(address)
+              .font(StoryHomeType.section)
+              .foregroundStyle(StoryHomeColors.paper)
+              .fixedSize(horizontal: false, vertical: true)
+          } else {
+            Text("Property")
+              .font(StoryHomeType.section)
+              .foregroundStyle(StoryHomeColors.paper)
+          }
+        }
 
         if let property {
-          row("Parcel", property.propId)
-          if let address = property.situsAddress { row("Address", address) }
-          if let owner = property.ownerName { row("Owner", owner) }
-          if let county = property.countyName { row("County", county) }
-          if let acres = property.acres {
-            row("Acres", String(format: "%.2f", acres))
-          }
-          if let value = property.marketValue {
-            row("Market value", value.formatted(.currency(code: "USD")))
+          VStack(alignment: .leading, spacing: 14) {
+            dataRow("Parcel", property.propId)
+            if let owner = property.ownerName { dataRow("Owner", owner) }
+            if let county = property.countyName { dataRow("County", county) }
+            if let acres = property.acres {
+              dataRow("Acres", String(format: "%.2f", acres))
+            }
+            if let value = property.marketValue {
+              dataRow("Market value", value.formatted(.currency(code: "USD")))
+            }
           }
         } else if busy {
-          ProgressView().tint(StoryHomeColors.gold)
+          ProgressView()
+            .tint(StoryHomeColors.gold)
+            .padding(.vertical, 8)
         } else {
           Text(status ?? "Tap a parcel on the map.")
-            .foregroundStyle(StoryHomeColors.paper.opacity(0.65))
+            .font(StoryHomeType.meta)
+            .foregroundStyle(StoryHomeColors.muted)
         }
 
         if let status {
           Text(status)
-            .font(.footnote)
+            .font(StoryHomeType.meta)
             .foregroundStyle(StoryHomeColors.gold)
         }
 
         if auth.mayUseStoryProChrome {
-          Button {
-            Task { await saveStudy() }
-          } label: {
-            Text(busy ? "Working…" : "Save as Market Study")
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 12)
-              .background(StoryHomeColors.gold)
-              .foregroundStyle(StoryHomeColors.navy)
-              .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-          }
-          .disabled(busy || selected == nil)
-
-          if savedFrameId != nil {
+          VStack(spacing: 10) {
             Button {
-              Task { await reopenStudy() }
+              Task { await saveStudy() }
             } label: {
-              Text("Reopen saved study")
+              Text(busy ? "Working…" : "Save as Market Study")
+                .font(StoryHomeType.control)
+                .fontWeight(.bold)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-                .background(StoryHomeColors.navy)
-                .foregroundStyle(StoryHomeColors.gold)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.vertical, 14)
+                .background(StoryHomeColors.gold)
+                .foregroundStyle(StoryHomeColors.navy)
+                .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
             }
-            .disabled(busy)
+            .disabled(busy || selected == nil)
+
+            if savedFrameId != nil {
+              Button {
+                Task { await reopenStudy() }
+              } label: {
+                Text("Reopen saved study")
+                  .font(StoryHomeType.control)
+                  .fontWeight(.semibold)
+                  .frame(maxWidth: .infinity)
+                  .padding(.vertical, 14)
+                  .background(StoryHomeColors.navy)
+                  .foregroundStyle(StoryHomeColors.gold)
+                  .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+              }
+              .disabled(busy)
+            }
           }
+          .padding(.top, 4)
         } else {
           Text("Archie’s Intelligence needs a Story Pro account. The server enforces this — chrome alone does not grant access.")
-            .font(.footnote)
-            .foregroundStyle(StoryHomeColors.paper.opacity(0.6))
+            .font(StoryHomeType.meta)
+            .foregroundStyle(StoryHomeColors.muted)
         }
       }
-      .padding(20)
+      .padding(.horizontal, 20)
+      .padding(.top, 8)
       .padding(.bottom, 40)
     }
   }
 
-  private func row(_ label: String, _ value: String) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text(label)
-        .font(.caption)
-        .foregroundStyle(StoryHomeColors.paper.opacity(0.5))
+  private func dataRow(_ label: String, _ value: String) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(label.uppercased())
+        .font(StoryHomeType.propertyLabel)
+        .tracking(0.6)
+        .foregroundStyle(StoryHomeColors.muted)
       Text(value)
+        .font(StoryHomeType.propertyValue)
         .foregroundStyle(StoryHomeColors.paper)
+        .fixedSize(horizontal: false, vertical: true)
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private func loadProperty(_ pick: ResearchMapView.ParcelPick) async {

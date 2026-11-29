@@ -23,7 +23,7 @@ struct RootView: View {
     Group {
       if auth.isBootstrapping {
         ZStack {
-          StoryHomeColors.env0.ignoresSafeArea()
+          StoryAtmosphereBackground()
           ProgressView()
             .tint(StoryHomeColors.gold)
         }
