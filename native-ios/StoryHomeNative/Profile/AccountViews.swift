@@ -14,6 +14,8 @@ struct ProfileView: View {
   @State private var note = ""
   @State private var saving = false
   @State private var showContact = false
+  @State private var showAgentWorld = false
+  @State private var showSecurity = false
   /// Prevents server hydrate from wiping in-progress edits (incl. after a failed Save).
   @State private var draftDirty = false
   @State private var hydrating = false
@@ -29,7 +31,24 @@ struct ProfileView: View {
               identity
               purposeCopy
               shortcuts
+              if auth.mayUseStoryProChrome {
+                shortcut("Agent World", fill: false) { showAgentWorld = true }
+              }
               profileForm
+              AccountUsernamePanel()
+              Button {
+                showSecurity = true
+              } label: {
+                Text("Security settings")
+                  .font(StoryHomeType.control)
+                  .fontWeight(.semibold)
+                  .frame(maxWidth: .infinity)
+                  .padding(.vertical, 12)
+                  .background(StoryHomeColors.env2)
+                  .foregroundStyle(StoryHomeColors.paper)
+                  .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+              }
+              .buttonStyle(.plain)
               Button("Sign out") {
                 Task { await auth.signOut() }
               }
@@ -58,6 +77,37 @@ struct ProfileView: View {
           .presentationDetents([.medium])
           .presentationBackground(StoryHomeColors.env1)
       }
+      .sheet(isPresented: $showAgentWorld) {
+        NavigationStack {
+          AgentWorldView()
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) {
+                Button("Close") { showAgentWorld = false }
+                  .foregroundStyle(StoryHomeColors.gold)
+              }
+            }
+        }
+        .presentationDetents([.large])
+        .presentationBackground(StoryHomeColors.env1)
+      }
+      .sheet(isPresented: $showSecurity) {
+        NavigationStack {
+          ScrollView {
+            AccountSecurityPanel()
+              .padding(16)
+          }
+          .background(StoryHomeColors.env1)
+          .navigationTitle("Security")
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("Close") { showSecurity = false }
+                .foregroundStyle(StoryHomeColors.gold)
+            }
+          }
+        }
+        .presentationDetents([.large])
+        .presentationBackground(StoryHomeColors.env1)
+      }
     }
   }
 
@@ -68,11 +118,29 @@ struct ProfileView: View {
 
   private var identity: some View {
     HStack(spacing: 14) {
-      StoryInitialsAvatar(initials: auth.initials, size: 64)
+      if let url = auth.photoURL {
+        AsyncImage(url: url) { phase in
+          switch phase {
+          case .success(let image):
+            image.resizable().scaledToFill()
+          default:
+            StoryInitialsAvatar(initials: auth.initials, size: 64)
+          }
+        }
+        .frame(width: 64, height: 64)
+        .clipShape(Circle())
+      } else {
+        StoryInitialsAvatar(initials: auth.initials, size: 64)
+      }
       VStack(alignment: .leading, spacing: 6) {
         Text(auth.displayName)
           .font(.system(size: 22, weight: .semibold))
           .foregroundStyle(StoryHomeColors.paper)
+        if let username = auth.username, !username.isEmpty {
+          Text("@\(username)")
+            .font(StoryHomeType.meta)
+            .foregroundStyle(StoryHomeColors.gold)
+        }
         Text(auth.email ?? "Signed in")
           .font(StoryHomeType.meta)
           .foregroundStyle(StoryHomeColors.muted)

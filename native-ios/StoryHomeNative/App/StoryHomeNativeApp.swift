@@ -15,7 +15,10 @@ struct StoryHomeNativeApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
           guard phase == .active, auth.isSignedIn else { return }
-          Task { await auth.refreshSessionIfNeeded() }
+          Task {
+            await auth.refreshSessionIfNeeded()
+            await auth.checkForcedLogout()
+          }
         }
     }
   }
