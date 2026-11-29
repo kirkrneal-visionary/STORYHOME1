@@ -94,6 +94,8 @@ struct ResearchWorkspaceView: View {
   @State private var reliefSlider: Double = 0
   /// Web View height → camera pitch/zoom presentation (0…1).
   @State private var viewHeight: Double = 0.42
+  /// True when DEM mesh is wired; false = pitch-only (honest camera≠terrain).
+  @State private var terrainMeshWired = false
   @State private var locateRequestID = 0
   @State private var styleReloadID = 0
   @State private var mapLoadState: ResearchMapLoadState = .loading
@@ -146,7 +148,8 @@ struct ResearchWorkspaceView: View {
         locateRequestID: locateRequestID,
         styleReloadID: styleReloadID,
         mapInteractionsEnabled: nav.drawerProgress < 0.05,
-        onLoadStateChange: { mapLoadState = $0 }
+        onLoadStateChange: { mapLoadState = $0 },
+        onTerrainMeshChange: { terrainMeshWired = $0 }
       )
       .ignoresSafeArea()
       .allowsHitTesting(nav.drawerProgress < 0.05)
@@ -187,6 +190,11 @@ struct ResearchWorkspaceView: View {
       if progress > 0.05, sheetPresented {
         sheetPresented = false
       }
+    }
+    .onChange(of: destination) { _, dest in
+      // Area + Analysis use the same ACS housing path as web multifamily parcel.
+      guard dest == .area || dest == .property, selected != nil, housing == nil else { return }
+      Task { await loadHousingContext() }
     }
     .confirmationDialog("Workspace", isPresented: $workspaceMenuOpen, titleVisibility: .visible) {
       Button("Open Market Study") { onOpenMarketStudy() }
@@ -499,6 +507,14 @@ struct ResearchWorkspaceView: View {
           Text("Mapped elevation — not a survey.")
             .font(StoryHomeType.caption)
             .foregroundStyle(StoryHomeColors.muted)
+            .padding(.top, 2)
+          Text(
+            terrainMeshWired
+              ? "DEM mesh on — Relief changes land shape; View height changes camera only."
+              : "Pitch only so far — DEM mesh did not wire. Relief will not reshape land until mesh loads."
+          )
+            .font(StoryHomeType.caption)
+            .foregroundStyle(terrainMeshWired ? StoryHomeColors.muted : StoryHomeColors.gold)
             .padding(.top, 2)
         }
         .padding(.top, 4)

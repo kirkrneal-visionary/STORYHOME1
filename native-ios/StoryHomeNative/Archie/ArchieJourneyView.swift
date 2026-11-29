@@ -20,23 +20,29 @@ struct ArchieJourneyView: View {
         .padding(.bottom, 6)
         .background(StoryHomeColors.env0.opacity(0.92))
 
-      Group {
-        switch nav.archieModule {
-        case .research:
-          ResearchWorkspaceView(
-            openDrawer: openDrawer,
-            onOpenMarketStudy: { nav.archieModule = .marketStudy },
-            onOpenProspect: { nav.archieModule = .prospect },
-            externalCameraFocus: pendingCamera,
-            externalCameraNonce: researchCameraNonce
-          )
-        case .marketStudy:
+      // Keep Research mounted so parcel selection, desk, housing, and terrain
+      // sliders survive Market Study / Prospect visits (web session continuity).
+      ZStack {
+        ResearchWorkspaceView(
+          openDrawer: openDrawer,
+          onOpenMarketStudy: { nav.archieModule = .marketStudy },
+          onOpenProspect: { nav.archieModule = .prospect },
+          externalCameraFocus: pendingCamera,
+          externalCameraNonce: researchCameraNonce
+        )
+        .opacity(nav.archieModule == .research ? 1 : 0)
+        .allowsHitTesting(nav.archieModule == .research)
+        .accessibilityHidden(nav.archieModule != .research)
+
+        if nav.archieModule == .marketStudy {
           MarketStudyListView(openDrawer: openDrawer) { focus in
             pendingCamera = focus
             researchCameraNonce += 1
             nav.archieModule = .research
           }
-        case .prospect:
+        }
+
+        if nav.archieModule == .prospect {
           ProspectsListView(openDrawer: openDrawer) { focus in
             pendingCamera = focus
             researchCameraNonce += 1
