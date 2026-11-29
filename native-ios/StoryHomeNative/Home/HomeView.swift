@@ -10,6 +10,8 @@ struct HomeView: View {
 
   @State private var query = ""
   @State private var buyMode = true
+  @State private var filters = HomeSearchFilters.default
+  @State private var searchArea: HomeSearchArea?
   @State private var rentNote = false
   @State private var sellerNote = false
   @State private var county: CountyStoryCover?
@@ -60,69 +62,17 @@ struct HomeView: View {
         .padding(.horizontal, 20)
         .padding(.top, 12)
 
-      searchHub
+      HomeSearchHub(
+        buyMode: $buyMode,
+        query: $query,
+        filters: $filters,
+        area: $searchArea,
+        onSearch: submitSearch,
+        onRentUnavailable: { rentNote = true }
+      )
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }
-  }
-
-  private var searchHub: some View {
-    VStack(spacing: 10) {
-      HStack(spacing: 0) {
-        modePill("Buy", active: buyMode) {
-          buyMode = true
-        }
-        modePill("Rent", active: !buyMode) {
-          buyMode = false
-        }
-      }
-      .padding(3)
-      .background(StoryHomeColors.env2)
-      .clipShape(Capsule(style: .continuous))
-
-      HStack(spacing: 10) {
-        TextField(
-          "",
-          text: $query,
-          prompt: Text("Search homes or describe what you want…")
-            .foregroundStyle(StoryHomeColors.muted)
-        )
-        .font(StoryHomeType.ui)
-        .foregroundStyle(StoryHomeColors.paper)
-        .textInputAutocapitalization(.words)
-        .submitLabel(.search)
-        .onSubmit { submitSearch() }
-
-        Button(action: submitSearch) {
-          Image(systemName: "magnifyingglass")
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(StoryHomeColors.navy)
-            .frame(width: 40, height: 40)
-            .background(StoryHomeColors.gold)
-            .clipShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Search")
-      }
-      .padding(.leading, 16)
-      .padding(.trailing, 6)
-      .frame(height: 52)
-      .background(StoryHomeColors.env2)
-      .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.lg, style: .continuous))
-    }
-  }
-
-  private func modePill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Text(title)
-        .font(StoryHomeType.uiSemibold)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .foregroundStyle(active ? StoryHomeColors.navy : StoryHomeColors.paper.opacity(0.75))
-        .background(active ? StoryHomeColors.gold : Color.clear)
-        .clipShape(Capsule(style: .continuous))
-    }
-    .buttonStyle(.plain)
   }
 
   private func submitSearch() {
@@ -130,7 +80,11 @@ struct HomeView: View {
       rentNote = true
       return
     }
-    nav.openMarketplace(query: query.trimmingCharacters(in: .whitespacesAndNewlines))
+    nav.openMarketplace(
+      query: query.trimmingCharacters(in: .whitespacesAndNewlines),
+      filters: filters,
+      area: searchArea
+    )
   }
 
   private var countyStories: some View {

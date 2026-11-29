@@ -101,6 +101,9 @@ struct ResearchWorkspaceView: View {
   @State private var deskStatus: String?
   @State private var selectedTool: ResearchMapTool = .hand
   @State private var toolNote: String?
+  @State private var propertySearchOpen = false
+  @State private var propertySearchQuery = ""
+  @State private var workspaceMenuOpen = false
 
   private let api = StoryHomeAPIClient()
 
@@ -125,7 +128,10 @@ struct ResearchWorkspaceView: View {
       .ignoresSafeArea()
 
       VStack(spacing: 10) {
-        topChrome
+        workspaceBar
+        if propertySearchOpen {
+          propertySearchField
+        }
         Spacer(minLength: 0)
         if !(sheetPresented && sheetDetent == .large) {
           mapChromeDock
@@ -141,6 +147,11 @@ struct ResearchWorkspaceView: View {
       cameraFocus = focus
       sheetPresented = false
       status = "Opened on map."
+    }
+    .confirmationDialog("Workspace", isPresented: $workspaceMenuOpen, titleVisibility: .visible) {
+      Button("Open Market Study") { onOpenMarketStudy() }
+      Button("Open Prospects") { onOpenProspect() }
+      Button("Cancel", role: .cancel) {}
     }
     .sheet(isPresented: $sheetPresented) {
       researchSheet
@@ -160,42 +171,86 @@ struct ResearchWorkspaceView: View {
     }
   }
 
-  private var topChrome: some View {
-    HStack {
+  /// Web `ShiWorkspaceBar`: ‹ Back · Search property or area · ⋯
+  private var workspaceBar: some View {
+    HStack(spacing: 8) {
       Button(action: openDrawer) {
-        StoryInitialsAvatar(initials: auth.initials, size: 32)
-          .padding(6)
-          .background(StoryHomeColors.env1.opacity(0.72))
-          .clipShape(Circle())
+        Text("‹ Back")
+          .font(StoryHomeType.monoSection)
+          .tracking(1.2)
+          .foregroundStyle(StoryHomeColors.gold)
+          .padding(.horizontal, 12)
+          .frame(minHeight: 44)
+          .background(StoryHomeColors.env1.opacity(0.82))
+          .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
       }
       .buttonStyle(.plain)
-      .simultaneousGesture(
-        TapGesture().onEnded {
-          UIApplication.shared.sendAction(
-            #selector(UIResponder.resignFirstResponder),
-            to: nil,
-            from: nil,
-            for: nil
-          )
+      .accessibilityLabel("Back")
+
+      Button {
+        propertySearchOpen.toggle()
+      } label: {
+        HStack(spacing: 8) {
+          Image(systemName: "magnifyingglass")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(StoryHomeColors.gold)
+          Text("Search property or area")
+            .font(.system(size: 13))
+            .foregroundStyle(StoryHomeColors.paper.opacity(0.85))
+            .lineLimit(1)
+          Spacer(minLength: 0)
         }
-      )
-
-      Spacer()
-
-      HStack(spacing: 8) {
-        ArchieMarkView(size: 22)
-        Text("Archie")
-          .font(StoryHomeType.cardTitle)
-          .foregroundStyle(StoryHomeColors.paper)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity)
+        .frame(minHeight: 44)
+        .background(StoryHomeColors.env1.opacity(0.82))
+        .overlay {
+          RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous)
+            .stroke(
+              propertySearchOpen ? StoryHomeColors.gold.opacity(0.7) : StoryHomeColors.gold.opacity(0.35),
+              lineWidth: 1
+            )
+        }
+        .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
-      .background(StoryHomeColors.env1.opacity(0.72))
-      .clipShape(Capsule(style: .continuous))
+      .buttonStyle(.plain)
 
-      Spacer()
-      Color.clear.frame(width: 44, height: 44)
+      Button {
+        workspaceMenuOpen = true
+      } label: {
+        Image(systemName: "ellipsis")
+          .font(.system(size: 15, weight: .bold))
+          .foregroundStyle(StoryHomeColors.gold)
+          .frame(width: 44, height: 44)
+          .background(StoryHomeColors.env1.opacity(0.82))
+          .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Workspace menu")
     }
+  }
+
+  private var propertySearchField: some View {
+    HStack(spacing: 8) {
+      TextField(
+        "",
+        text: $propertySearchQuery,
+        prompt: Text("Address, owner, Property ID…")
+          .foregroundStyle(StoryHomeColors.muted)
+      )
+      .font(StoryHomeType.ui)
+      .foregroundStyle(StoryHomeColors.paper)
+      .textInputAutocapitalization(.words)
+      Button("Close") {
+        propertySearchOpen = false
+      }
+      .font(StoryHomeType.control)
+      .foregroundStyle(StoryHomeColors.gold)
+    }
+    .padding(.horizontal, 12)
+    .frame(minHeight: 44)
+    .background(StoryHomeColors.env1.opacity(0.92))
+    .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
   }
 
   private var mapChromeDock: some View {
@@ -343,9 +398,47 @@ struct ResearchWorkspaceView: View {
 
   private var researchSheet: some View {
     VStack(spacing: 0) {
+      HStack(spacing: 8) {
+        Button {
+          sheetDetent = .fraction(0.18)
+        } label: {
+          Text("Collapse")
+            .font(StoryHomeType.monoSection)
+            .foregroundStyle(StoryHomeColors.gold)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 36)
+            .background(StoryHomeColors.env2.opacity(0.8))
+            .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Collapse research panel")
+
+        Button {
+          if sheetDetent == .fraction(0.18) || sheetDetent == .medium {
+            sheetDetent = sheetDetent == .fraction(0.18) ? .medium : .large
+          } else {
+            sheetDetent = .large
+          }
+        } label: {
+          Text(sheetDetent == .large ? "Full" : "Expand")
+            .font(StoryHomeType.monoSection)
+            .foregroundStyle(StoryHomeColors.gold)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 36)
+            .background(StoryHomeColors.env2.opacity(0.8))
+            .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Expand research panel")
+
+        Spacer()
+      }
+      .padding(.horizontal, 16)
+      .padding(.top, 8)
+
       ResearchDestinationNav(active: $destination)
         .padding(.horizontal, 16)
-        .padding(.top, 10)
+        .padding(.top, 6)
         .padding(.bottom, 8)
 
       if sheetDetent == .fraction(0.18) {
@@ -745,6 +838,9 @@ struct ResearchWorkspaceView: View {
         .font(StoryHomeType.monoSection)
         .tracking(1.4)
         .foregroundStyle(StoryHomeColors.gold)
+      Text(selected == nil ? "County or Market Frame" : (property?.countyName ?? "Selected parcel"))
+        .font(StoryHomeType.section)
+        .foregroundStyle(StoryHomeColors.paper)
       Text("Draw Market Frame freehand is a follow-up. From a selected parcel you can Save as Market Study (small frame around the parcel). Server recomputes CAD totals.")
         .font(StoryHomeType.meta)
         .foregroundStyle(StoryHomeColors.muted)

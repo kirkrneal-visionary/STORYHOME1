@@ -9,6 +9,8 @@ final class AppNavigation {
   var archieModule: ArchieModule = .research
   /// Marketplace search query handed off from Home (web `/marketplace?q=`).
   var marketQuery: String = ""
+  var marketFilters: HomeSearchFilters = .default
+  var marketArea: HomeSearchArea?
   var marketHandoffNonce: Int = 0
   var drawerProgress: CGFloat = 0
 
@@ -22,8 +24,14 @@ final class AppNavigation {
 
   func openHome() { tab = .home }
 
-  func openMarketplace(query: String = "") {
+  func openMarketplace(
+    query: String = "",
+    filters: HomeSearchFilters = .default,
+    area: HomeSearchArea? = nil
+  ) {
     marketQuery = query
+    marketFilters = filters
+    marketArea = area
     marketHandoffNonce += 1
     tab = .marketplace
   }

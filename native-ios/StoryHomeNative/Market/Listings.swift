@@ -110,20 +110,95 @@ struct ListingSearch {
   var baths: String = "Any"
   var priceMin: Double? = nil
   var priceMax: Double? = nil
+  var acresMin: Double? = nil
+  var acresMax: Double? = nil
+  var sqftMin: Double? = nil
+  var sqftMax: Double? = nil
+  var yearMin: Int? = nil
+  var yearMax: Int? = nil
   var propertyTypes: Set<String> = []
   var garage = false
   var pool = false
   var office = false
+  var hoa: HomeSearchFilters.HoaChoice = .any
   var statusActiveOnly = true
+  var area: HomeSearchArea? = nil
+
+  init(
+    query: String = "",
+    beds: String = "Any",
+    baths: String = "Any",
+    priceMin: Double? = nil,
+    priceMax: Double? = nil,
+    acresMin: Double? = nil,
+    acresMax: Double? = nil,
+    sqftMin: Double? = nil,
+    sqftMax: Double? = nil,
+    yearMin: Int? = nil,
+    yearMax: Int? = nil,
+    propertyTypes: Set<String> = [],
+    garage: Bool = false,
+    pool: Bool = false,
+    office: Bool = false,
+    hoa: HomeSearchFilters.HoaChoice = .any,
+    statusActiveOnly: Bool = true,
+    area: HomeSearchArea? = nil
+  ) {
+    self.query = query
+    self.beds = beds
+    self.baths = baths
+    self.priceMin = priceMin
+    self.priceMax = priceMax
+    self.acresMin = acresMin
+    self.acresMax = acresMax
+    self.sqftMin = sqftMin
+    self.sqftMax = sqftMax
+    self.yearMin = yearMin
+    self.yearMax = yearMax
+    self.propertyTypes = propertyTypes
+    self.garage = garage
+    self.pool = pool
+    self.office = office
+    self.hoa = hoa
+    self.statusActiveOnly = statusActiveOnly
+    self.area = area
+  }
+
+  init(from filters: HomeSearchFilters, query: String, area: HomeSearchArea?) {
+    self = filters.toListingSearch(query: query, area: area)
+  }
+
+  var activeFilterCount: Int {
+    HomeSearchFilters(
+      priceMin: priceMin.map { String(Int($0)) } ?? "",
+      priceMax: priceMax.map { String(Int($0)) } ?? "",
+      sqftMin: sqftMin.map { String(Int($0)) } ?? "",
+      sqftMax: sqftMax.map { String(Int($0)) } ?? "",
+      acresMin: acresMin.map { String($0) } ?? "",
+      acresMax: acresMax.map { String($0) } ?? "",
+      yearMin: yearMin.map(String.init) ?? "",
+      yearMax: yearMax.map(String.init) ?? "",
+      beds: beds,
+      baths: baths,
+      office: office,
+      garage: garage,
+      pool: pool,
+      hoa: hoa,
+      propertyTypes: propertyTypes,
+      statusActiveOnly: statusActiveOnly
+    ).activeCount
+  }
 
   func matches(_ listing: MarketListing) -> Bool {
     if statusActiveOnly, listing.status != "Active" { return false }
 
     let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if !q.isEmpty {
+      let tokens = q.split(whereSeparator: { $0.isWhitespace }).map(String.init)
       let hay = "\(listing.address) \(listing.city) \(listing.countyName) \(listing.propertyType) \(listing.description)"
         .lowercased()
-      if !hay.contains(q) { return false }
+      // Match web-ish keyword + place: every token must appear somewhere.
+      if tokens.contains(where: { !hay.contains($0) }) { return false }
     }
 
     if beds == "5+", listing.beds < 5 { return false }
@@ -139,10 +214,26 @@ struct ListingSearch {
 
     if let min = priceMin, listing.price < min { return false }
     if let max = priceMax, listing.price > max { return false }
+    if let min = acresMin, listing.acres < min { return false }
+    if let max = acresMax, listing.acres > max { return false }
+    if let min = sqftMin, listing.sqft < min { return false }
+    if let max = sqftMax, listing.sqft > max { return false }
+    if let min = yearMin, listing.yearBuilt > 0, listing.yearBuilt < min { return false }
+    if let max = yearMax, listing.yearBuilt > 0, listing.yearBuilt > max { return false }
     if !propertyTypes.isEmpty, !propertyTypes.contains(listing.propertyType) { return false }
     if garage, !listing.hasGarage { return false }
     if pool, !listing.hasPool { return false }
     if office, !listing.hasOffice { return false }
+    switch hoa {
+    case .any: break
+    case .hoa: if !listing.hasHoa { return false }
+    case .noHoa: if listing.hasHoa { return false }
+    }
+    if let area, listing.lat != 0 || listing.lng != 0 {
+      if !area.contains(.init(latitude: listing.lat, longitude: listing.lng)) {
+        return false
+      }
+    }
     return true
   }
 }
@@ -345,7 +436,7 @@ struct MarketplaceView: View {
   var openDrawer: () -> Void
 
   @State private var search = ListingSearch()
-  @State private var showFilters = false
+  @State private var showMoreFilters = false
   @State private var appliedNonce = 0
 
   var body: some View {
@@ -388,8 +479,8 @@ struct MarketplaceView: View {
     .onChange(of: nav.marketHandoffNonce) { _, _ in
       applyHandoff()
     }
-    .sheet(isPresented: $showFilters) {
-      MarketplaceFiltersSheet(search: $search)
+    .sheet(isPresented: $showMoreFilters) {
+      MarketplaceMoreFiltersSheet(search: $search)
         .presentationDetents([.medium, .large])
         .presentationBackground(StoryHomeColors.env1)
     }
@@ -399,7 +490,7 @@ struct MarketplaceView: View {
   private func applyHandoff() {
     guard nav.marketHandoffNonce != appliedNonce else { return }
     appliedNonce = nav.marketHandoffNonce
-    search.query = nav.marketQuery
+    search = ListingSearch(from: nav.marketFilters, query: nav.marketQuery, area: nav.marketArea)
   }
 
   private var searchBar: some View {
@@ -410,9 +501,25 @@ struct MarketplaceView: View {
         .font(StoryHomeType.ui)
         .foregroundStyle(StoryHomeColors.paper)
         .textInputAutocapitalization(.words)
-      Button("Filters") { showFilters = true }
+      if search.activeFilterCount > 0 {
+        Text("\(search.activeFilterCount)")
+          .font(.system(size: 10, weight: .bold))
+          .foregroundStyle(StoryHomeColors.navy)
+          .padding(.horizontal, 6)
+          .frame(minHeight: 18)
+          .background(StoryHomeColors.gold)
+          .clipShape(Capsule(style: .continuous))
+      }
+      if search.area != nil {
+        Image(systemName: "checkmark.circle.fill")
+          .font(.system(size: 14, weight: .semibold))
+          .foregroundStyle(StoryHomeColors.gold)
+          .accessibilityLabel("Drawn area applied")
+      }
+      Button("More") { showMoreFilters = true }
         .font(StoryHomeType.control)
         .foregroundStyle(StoryHomeColors.gold)
+        .frame(minHeight: 40)
     }
     .padding(.horizontal, 14)
     .frame(height: 48)
@@ -447,7 +554,8 @@ struct MarketplaceView: View {
   }
 }
 
-private struct MarketplaceFiltersSheet: View {
+/// Marketplace “More” filters — separate from Home’s in-card Advanced (web marketplace chrome).
+private struct MarketplaceMoreFiltersSheet: View {
   @Binding var search: ListingSearch
   @Environment(\.dismiss) private var dismiss
 
@@ -478,7 +586,22 @@ private struct MarketplaceFiltersSheet: View {
           Text("TYPE")
             .font(StoryHomeType.monoSection)
             .foregroundStyle(StoryHomeColors.gold)
-          FlexibleChips(options: types, selected: $search.propertyTypes)
+          ForEach(types, id: \.self) { option in
+            let on = search.propertyTypes.contains(option)
+            Button {
+              if on { search.propertyTypes.remove(option) } else { search.propertyTypes.insert(option) }
+            } label: {
+              HStack {
+                Text(option)
+                Spacer()
+                if on { Image(systemName: "checkmark").foregroundStyle(StoryHomeColors.gold) }
+              }
+              .font(StoryHomeType.ui)
+              .foregroundStyle(StoryHomeColors.paper)
+              .padding(.vertical, 6)
+            }
+            .buttonStyle(.plain)
+          }
 
           Toggle("Garage", isOn: $search.garage)
           Toggle("Pool", isOn: $search.pool)
@@ -490,7 +613,7 @@ private struct MarketplaceFiltersSheet: View {
         .padding(20)
       }
       .background(StoryHomeColors.env1)
-      .navigationTitle("Filters")
+      .navigationTitle("More filters")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
@@ -511,35 +634,6 @@ private struct MarketplaceFiltersSheet: View {
           .background(selected == option ? StoryHomeColors.navy : StoryHomeColors.env2)
           .foregroundStyle(selected == option ? StoryHomeColors.gold : StoryHomeColors.paper)
           .clipShape(Capsule(style: .continuous))
-      }
-    }
-  }
-}
-
-private struct FlexibleChips: View {
-  let options: [String]
-  @Binding var selected: Set<String>
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      ForEach(options, id: \.self) { option in
-        let on = selected.contains(option)
-        Button {
-          if on { selected.remove(option) } else { selected.insert(option) }
-        } label: {
-          HStack {
-            Text(option)
-            Spacer()
-            if on {
-              Image(systemName: "checkmark")
-                .foregroundStyle(StoryHomeColors.gold)
-            }
-          }
-          .font(StoryHomeType.ui)
-          .foregroundStyle(StoryHomeColors.paper)
-          .padding(.vertical, 6)
-        }
-        .buttonStyle(.plain)
       }
     }
   }
