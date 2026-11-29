@@ -7,11 +7,22 @@ import SwiftUI
 final class AppNavigation {
   var tab: PrimaryTab = .home
   var archieModule: ArchieModule = .research
-  /// Marketplace search query handed off from Home (web `/marketplace?q=`).
+
+  // MARK: Home search card state (survives tab switches — text + filters + draw coexist)
+  var homeBuyMode: Bool = true
+  var homeQuery: String = ""
+  var homeFilters: HomeSearchFilters = .default
+  var homeArea: HomeSearchArea?
+  /// Search / Filters / Draw mode inside the one Home card.
+  var homeHubView: HomeSearchHubView = .search
+
+  /// Marketplace search handed off from Home (web `/marketplace?q=`).
   var marketQuery: String = ""
   var marketFilters: HomeSearchFilters = .default
   var marketArea: HomeSearchArea?
   var marketHandoffNonce: Int = 0
+  /// Live marketplace toolbar state — survives leaving the Search tab.
+  var marketLiveSearch: ListingSearch = ListingSearch()
   var drawerProgress: CGFloat = 0
   /// Bumped before leaving Research (drawer Home / dock / Back) so the desk sheet dismisses first.
   var researchChromeEpoch: Int = 0
@@ -43,11 +54,48 @@ final class AppNavigation {
     area: HomeSearchArea? = nil
   ) {
     dismissResearchChrome()
+    let clean = filters.sanitized()
     marketQuery = query
-    marketFilters = filters
+    marketFilters = clean
     marketArea = area
+    marketLiveSearch = ListingSearch(from: clean, query: query, area: area)
     marketHandoffNonce += 1
     tab = .marketplace
+  }
+
+  /// Keep Home card + marketplace toolbar in sync after toolbar edits / clear.
+  func syncMarketLiveSearch(_ search: ListingSearch) {
+    marketLiveSearch = search
+    marketQuery = search.query
+    marketArea = search.area
+    // Reconstruct Home-shaped filters from live search dimensions.
+    marketFilters = HomeSearchFilters(
+      priceMin: search.priceMin.map { Self.intString($0) } ?? "",
+      priceMax: search.priceMax.map { Self.intString($0) } ?? "",
+      sqftMin: search.sqftMin.map { Self.intString($0) } ?? "",
+      sqftMax: search.sqftMax.map { Self.intString($0) } ?? "",
+      acresMin: search.acresMin.map { Self.acresString($0) } ?? "",
+      acresMax: search.acresMax.map { Self.acresString($0) } ?? "",
+      yearMin: search.yearMin.map(String.init) ?? "",
+      yearMax: search.yearMax.map(String.init) ?? "",
+      beds: search.beds,
+      baths: search.baths,
+      office: search.office,
+      garage: search.garage,
+      pool: search.pool,
+      hoa: search.hoa,
+      propertyTypes: search.propertyTypes,
+      statusActiveOnly: search.statusActiveOnly
+    ).sanitized()
+  }
+
+  private static func intString(_ value: Double) -> String {
+    String(Int(value.rounded()))
+  }
+
+  private static func acresString(_ value: Double) -> String {
+    if value == value.rounded() { return String(Int(value)) }
+    return String(format: "%g", value)
   }
 
   func openSuites() {
