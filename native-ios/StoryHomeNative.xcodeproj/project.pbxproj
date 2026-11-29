@@ -30,6 +30,9 @@
 		AA4A0101A11A1100000002 /* AppNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0101A11A1100000001 /* AppNavigation.swift */; };
 		AA4A0102A22A2200000002 /* OverlayHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0102A22A2200000001 /* OverlayHeader.swift */; };
 		AA4A0103A33A3300000002 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0103A33A3300000001 /* HomeView.swift */; };
+		AA4A0107A77A7700000002 /* HomeSearchModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0107A77A7700000001 /* HomeSearchModels.swift */; };
+		AA4A0108A88A8800000002 /* HomeSearchHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0108A88A8800000001 /* HomeSearchHub.swift */; };
+		AA4A0109A99A9900000002 /* HomeDrawMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0109A99A9900000001 /* HomeDrawMapView.swift */; };
 		AA4A0104A44A4400000002 /* Listings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0104A44A4400000001 /* Listings.swift */; };
 		AA4A0105A55A5500000002 /* ProWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0105A55A5500000001 /* ProWorkspaceView.swift */; };
 		AA4A0106A66A6600000002 /* AccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0106A66A6600000001 /* AccountViews.swift */; };
@@ -60,6 +63,9 @@
 		AA4A0101A11A1100000001 /* AppNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppNavigation.swift; sourceTree = "<group>"; };
 		AA4A0102A22A2200000001 /* OverlayHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverlayHeader.swift; sourceTree = "<group>"; };
 		AA4A0103A33A3300000001 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		AA4A0107A77A7700000001 /* HomeSearchModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeSearchModels.swift; sourceTree = "<group>"; };
+		AA4A0108A88A8800000001 /* HomeSearchHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeSearchHub.swift; sourceTree = "<group>"; };
+		AA4A0109A99A9900000001 /* HomeDrawMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeDrawMapView.swift; sourceTree = "<group>"; };
 		AA4A0104A44A4400000001 /* Listings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Listings.swift; sourceTree = "<group>"; };
 		AA4A0105A55A5500000001 /* ProWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProWorkspaceView.swift; sourceTree = "<group>"; };
 		AA4A0106A66A6600000001 /* AccountViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountViews.swift; sourceTree = "<group>"; };
@@ -139,6 +145,9 @@
 			isa = PBXGroup;
 			children = (
 				AA4A0103A33A3300000001 /* HomeView.swift */,
+				AA4A0107A77A7700000001 /* HomeSearchModels.swift */,
+				AA4A0108A88A8800000001 /* HomeSearchHub.swift */,
+				AA4A0109A99A9900000001 /* HomeDrawMapView.swift */,
 			);
 			path = Home;
 			sourceTree = "<group>";
@@ -318,6 +327,9 @@
 				AA4A0101A11A1100000002 /* AppNavigation.swift in Sources */,
 				AA4A0102A22A2200000002 /* OverlayHeader.swift in Sources */,
 				AA4A0103A33A3300000002 /* HomeView.swift in Sources */,
+				AA4A0107A77A7700000002 /* HomeSearchModels.swift in Sources */,
+				AA4A0108A88A8800000002 /* HomeSearchHub.swift in Sources */,
+				AA4A0109A99A9900000002 /* HomeDrawMapView.swift in Sources */,
 				AA4A0104A44A4400000002 /* Listings.swift in Sources */,
 				AA4A0105A55A5500000002 /* ProWorkspaceView.swift in Sources */,
 				AA4A0106A66A6600000002 /* AccountViews.swift in Sources */,
