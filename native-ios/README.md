@@ -78,9 +78,13 @@ Website sessions stay cookie-based (`@supabase/ssr`). Native sends `Authorizatio
 
 Research map uses **MapLibre Native** first (not MapLibre GL JS in a web view). Parcel MVT: `{API_BASE_URL}/api/parcels/{z}/{x}/{y}`. Streets / imagery / DEM stay on Story Home launch-7 endpoints. Google satellite remains server-proxied (key never in the app).
 
-Bundled `launch7-m1.style.json` mirrors the web light void-fill approach: paper background `#f8f4f0`, Esri `World_Terrain_Base` underlay, launch-7 vector streets/imagery, OpenFreeMap glyphs/sprite, Terrarium DEM source `story-lidar-dem`. Research 3D attempts runtime `MLNTerrain` against that DEM (Relief / View height are presentation controls). Mac must confirm the mesh drapes.
+Bundled `launch7-m1.style.json` mirrors the web light void-fill approach: paper background `#f8f4f0`, Esri `World_Terrain_Base` underlay, launch-7 vector streets/imagery, OpenFreeMap glyphs/sprite, Terrarium DEM source `story-lidar-dem`.
 
-**Honest gaps vs web:** full OpenFreeMap liberty layer stack; freehand Draw Market Frame + live Measure; marketplace map canvas; listing create/edit; Network directory; Ask Archie generative (out). See the architecture audit / defect-fix report.
+**3D terrain:** SPM uses [AvarisAS/maplibre-native-distribution](https://github.com/AvarisAS/maplibre-native-distribution) `7.0.0-avaris.9` (drop-in `MapLibre` product with DEM mesh). Official `maplibre-gl-native-distribution` still has no released `setTerrain` / `MLNTerrain`. Research wires mesh via `ResearchTerrainBridge` → `setTerrainWithSourceIdentifier:exaggeration:` on `story-lidar-dem`. **Relief** = DEM exaggeration; **View height** = camera pitch/zoom only. Streets/Hybrid also show a DEM hillshade wash (off on Imagery, matching web). Device proof still **unverified** on Linux cloud agents.
+
+**Tools:** Measure (tap points, in/ft/yd/mi + sq ft/acres, Undo/Redo/Clear) and freehand Draw Market Frame (seal → Save as Market Study) are wired on the Research map.
+
+**Honest gaps vs web:** full OpenFreeMap liberty layer stack; marketplace map canvas; listing create/edit; Network directory; Ask Archie generative (out). See the architecture audit / defect-fix report.
 
 ## Do not
 
