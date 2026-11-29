@@ -34,16 +34,32 @@ Before App Store cutover: decide whether native reclaims `app.storyhome.mobile` 
 
 You do **not** need Homebrew, XcodeGen, or Terminal for the normal path. The Xcode project is checked in.
 
-1. Secrets: the Xcode project uses **checked-in** `Config/Secrets.example.xcconfig` as its base config (so Config is not red on a fresh clone). For real values, copy that file in Finder to **`Config/Secrets.xcconfig`** (exact name and folder — capital `S`, ends in `.xcconfig`) and fill public values only (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `API_BASE_URL`). Do **not** add `Secrets.xcconfig` to the Xcode project; the example file already loads it when present. Never put the service-role key here.
-2. In Finder, open `native-ios/StoryHomeNative.xcodeproj` (double-click).
-3. If Xcode asks to resolve packages, allow it. If packages are missing, add these two Swift packages (File → Add Package Dependencies…):
+### Preferred: edit Info.plist in Xcode
+
+`AppConfig` reads `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `API_BASE_URL` from the app Info.plist (or an optional `Secrets.plist` / `Config.plist` in the bundle first). **Real `https://` URLs are fine in a plist** — do not fight xcconfig for this.
+
+1. In Finder, open `native-ios/StoryHomeNative.xcodeproj` (double-click).
+2. In the left file list, open **Info.plist**.
+3. Set these three **String** values (replace the placeholders):
+   - `SUPABASE_URL` → your project URL (`https://….supabase.co`)
+   - `SUPABASE_ANON_KEY` → the public anon key
+   - `API_BASE_URL` → `https://www.storyhome.app` (same deployment as `storyhome-1-eqmg`)
+4. If Xcode asks to resolve packages, allow it. If packages are missing, add these two Swift packages (File → Add Package Dependencies…):
    - [supabase-swift](https://github.com/supabase/supabase-swift) (from 2.0.0) — product **Supabase**
    - [maplibre-gl-native-distribution](https://github.com/maplibre/maplibre-gl-native-distribution) (from 6.0.0) — product **MapLibre**
-4. Select a physical iPhone or simulator → **Run**
+5. Select a physical iPhone or simulator → **Run**
 
-`API_BASE_URL` should be `https://www.storyhome.app` (same deployment as `storyhome-1-eqmg`).
+Never put the service-role key in the app. Sign-in shows a clear **Not configured** state until the three values are real (placeholders like `YOUR_ANON_KEY` / `YOUR_PROJECT.supabase.co` count as unset).
 
-If Config still looks wrong after updating: in Finder open `native-ios/Config` and rename your filled file to exactly `Secrets.xcconfig` (do not re-add it in Xcode). Simulator / “Any iOS Device” download prompts are Mac/Xcode setup, not this repo.
+### Optional: Secrets.plist
+
+Copy `Config/Secrets.example.plist` → `Secrets.plist` (gitignored), fill the same three keys, and add that plist to the **StoryHomeNative** target (Copy Bundle Resources). `AppConfig` loads it **before** Info.plist when present.
+
+### Optional: Secrets.xcconfig (advanced)
+
+xcconfig treats `//` as a comment, so a normal `https://` URL is truncated. Prefer Info.plist. If you still want xcconfig: copy `Config/Secrets.example.xcconfig` → **`Config/Secrets.xcconfig`** (exact name; capital `S`), write URLs as `https:/$()/host.example.com`, leave the file **out** of the Xcode project, and uncomment the `INFOPLIST_KEY_*` lines so values reach the built Info.plist. `Secrets.xcconfig` must exist for the optional `#include?` to do anything.
+
+Simulator / “Any iOS Device” download prompts are Mac/Xcode setup, not this repo.
 
 ### Maintainers only (optional regenerate)
 
@@ -61,6 +77,6 @@ Research map uses **MapLibre Native** first (not MapLibre GL JS in a web view). 
 
 - Delete or break `mobile/` Capacitor until native is verified
 - Embed `SUPABASE_SERVICE_ROLE_KEY` or other server secrets
-- Commit `Config/Secrets.xcconfig` (keep `Secrets.example.xcconfig` only)
+- Commit filled `Config/Secrets.xcconfig` or `Secrets.plist` (keep the `.example` templates only)
 - Silently enable gated-off features (billing, public Stories publish, DevPass, etc.)
 - Ask anyone to run npm for this folder — Swift/Xcode only
