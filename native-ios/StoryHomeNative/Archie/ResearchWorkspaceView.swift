@@ -70,6 +70,7 @@ enum ResearchMapTool: String, CaseIterable, Identifiable {
 /// Research map shell closer to web: destinations, Map/Tools/Locate, sheet states.
 struct ResearchWorkspaceView: View {
   @Environment(AuthSessionStore.self) private var auth
+  @Environment(AppNavigation.self) private var nav
   let openDrawer: () -> Void
   var onOpenMarketStudy: () -> Void
   var onOpenProspect: () -> Void
@@ -89,23 +90,40 @@ struct ResearchWorkspaceView: View {
   @State private var basemap: ResearchBasemap = .street
   @State private var showParcels = true
   @State private var terrain3D = false
+  /// Web Relief slider → MapLibre DEM exaggeration (1…2.2).
+  @State private var reliefSlider: Double = 0
+  /// Web View height → camera pitch/zoom presentation (0…1).
+  @State private var viewHeight: Double = 0.42
   @State private var locateRequestID = 0
+  @State private var styleReloadID = 0
+  @State private var mapLoadState: ResearchMapLoadState = .loading
   @State private var prospectMsg: String?
   @State private var sheetPresented = false
   @State private var appliedExternalNonce = 0
+  @State private var appliedChromeEpoch = 0
   @State private var flood: DeskFactDTO?
   @State private var environment: EnvironmentDeskDTO?
   @State private var utilities: UtilitiesFactDTO?
   @State private var parcelIntel: ParcelIntelDTO?
   @State private var parcelHonesty: String?
   @State private var deskStatus: String?
+  @State private var housing: HousingFactDTO?
+  @State private var housingStatus: String?
   @State private var selectedTool: ResearchMapTool = .hand
   @State private var toolNote: String?
   @State private var propertySearchOpen = false
   @State private var propertySearchQuery = ""
+  @State private var propertySearchBusy = false
+  @State private var propertySearchError: String?
+  @State private var propertySearchHits: [PropertySearchHitDTO] = []
+  @State private var propertySearchDidRun = false
   @State private var workspaceMenuOpen = false
 
   private let api = StoryHomeAPIClient()
+
+  private var reliefExaggeration: Double {
+    1.0 + reliefSlider * (2.2 - 1.0)
+  }
 
   var body: some View {
     ZStack(alignment: .bottom) {
@@ -123,7 +141,11 @@ struct ResearchWorkspaceView: View {
         basemap: basemap,
         showParcels: showParcels,
         terrain3D: terrain3D,
-        locateRequestID: locateRequestID
+        reliefExaggeration: reliefExaggeration,
+        viewHeight: viewHeight,
+        locateRequestID: locateRequestID,
+        styleReloadID: styleReloadID,
+        onLoadStateChange: { mapLoadState = $0 }
       )
       .ignoresSafeArea()
 
@@ -131,7 +153,9 @@ struct ResearchWorkspaceView: View {
         workspaceBar
         if propertySearchOpen {
           propertySearchField
+          propertySearchResults
         }
+        mapLoadBanner
         Spacer(minLength: 0)
         if !(sheetPresented && sheetDetent == .large) {
           mapChromeDock
@@ -145,8 +169,22 @@ struct ResearchWorkspaceView: View {
       guard nonce != appliedExternalNonce, let focus = externalCameraFocus else { return }
       appliedExternalNonce = nonce
       cameraFocus = focus
+      // Keep selection context; only tuck the desk so the map is visible.
       sheetPresented = false
       status = "Opened on map."
+    }
+    .onChange(of: nav.researchChromeEpoch) { _, epoch in
+      guard epoch != appliedChromeEpoch else { return }
+      appliedChromeEpoch = epoch
+      sheetPresented = false
+      chromePanel = nil
+      propertySearchOpen = false
+    }
+    .onChange(of: nav.drawerProgress) { _, progress in
+      // Drawer must be tappable — system sheet otherwise covers Home.
+      if progress > 0.05, sheetPresented {
+        sheetPresented = false
+      }
     }
     .confirmationDialog("Workspace", isPresented: $workspaceMenuOpen, titleVisibility: .visible) {
       Button("Open Market Study") { onOpenMarketStudy() }
@@ -160,21 +198,15 @@ struct ResearchWorkspaceView: View {
         .presentationBackground(StoryHomeColors.env1)
         .presentationCornerRadius(StoryHomeRadius.sheet)
         .interactiveDismissDisabled(false)
-        .onChange(of: sheetPresented) { _, open in
-          if !open {
-            selected = nil
-            property = nil
-            propertyDetail = nil
-            destination = .area
-          }
-        }
+      // Intentionally do NOT clear selected/property on sheet dismiss —
+      // preserve parcel context across Collapse / desk tuck (web peek).
     }
   }
 
   /// Web `ShiWorkspaceBar`: ‹ Back · Search property or area · ⋯
   private var workspaceBar: some View {
     HStack(spacing: 8) {
-      Button(action: openDrawer) {
+      Button(action: backFromResearch) {
         Text("‹ Back")
           .font(StoryHomeType.monoSection)
           .tracking(1.2)
@@ -241,8 +273,20 @@ struct ResearchWorkspaceView: View {
       .font(StoryHomeType.ui)
       .foregroundStyle(StoryHomeColors.paper)
       .textInputAutocapitalization(.words)
+      .submitLabel(.search)
+      .onSubmit { Task { await runPropertySearch() } }
+      Button("Search") {
+        Task { await runPropertySearch() }
+      }
+      .font(StoryHomeType.control)
+      .fontWeight(.semibold)
+      .foregroundStyle(StoryHomeColors.gold)
+      .disabled(propertySearchBusy)
       Button("Close") {
         propertySearchOpen = false
+        propertySearchHits = []
+        propertySearchError = nil
+        propertySearchDidRun = false
       }
       .font(StoryHomeType.control)
       .foregroundStyle(StoryHomeColors.gold)
@@ -251,6 +295,107 @@ struct ResearchWorkspaceView: View {
     .frame(minHeight: 44)
     .background(StoryHomeColors.env1.opacity(0.92))
     .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+  }
+
+  @ViewBuilder
+  private var propertySearchResults: some View {
+    if propertySearchBusy {
+      HStack {
+        ProgressView().tint(StoryHomeColors.gold)
+        Text("Searching…")
+          .font(StoryHomeType.meta)
+          .foregroundStyle(StoryHomeColors.muted)
+        Spacer()
+      }
+      .padding(10)
+      .background(StoryHomeColors.env1.opacity(0.95))
+      .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+    } else if let propertySearchError {
+      Text(propertySearchError)
+        .font(StoryHomeType.meta)
+        .foregroundStyle(StoryHomeColors.gold)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(StoryHomeColors.env1.opacity(0.95))
+        .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+    } else if propertySearchDidRun, propertySearchHits.isEmpty, !propertySearchBusy {
+      Text("No matches for that search.")
+        .font(StoryHomeType.meta)
+        .foregroundStyle(StoryHomeColors.muted)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(StoryHomeColors.env1.opacity(0.95))
+        .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+    } else if !propertySearchHits.isEmpty {
+      VStack(alignment: .leading, spacing: 0) {
+        ForEach(propertySearchHits.prefix(8)) { hit in
+          Button {
+            selectSearchHit(hit)
+          } label: {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(hit.situsAddress ?? hit.ownerName ?? "Property \(hit.propId)")
+                .font(StoryHomeType.uiSemibold)
+                .foregroundStyle(StoryHomeColors.paper)
+                .lineLimit(1)
+              Text([hit.ownerName, hit.countyName, hit.propId].compactMap { $0 }.joined(separator: " · "))
+                .font(StoryHomeType.caption)
+                .foregroundStyle(StoryHomeColors.muted)
+                .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 10)
+          }
+          .buttonStyle(.plain)
+          if hit.id != propertySearchHits.prefix(8).last?.id {
+            Divider().overlay(StoryHomeColors.env2)
+          }
+        }
+      }
+      .padding(.horizontal, 12)
+      .background(StoryHomeColors.env1.opacity(0.95))
+      .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+    }
+  }
+
+  @ViewBuilder
+  private var mapLoadBanner: some View {
+    switch mapLoadState {
+    case .loading:
+      HStack(spacing: 8) {
+        ProgressView().tint(StoryHomeColors.gold)
+        Text("Loading map…")
+          .font(StoryHomeType.meta)
+          .foregroundStyle(StoryHomeColors.paper)
+        Spacer()
+      }
+      .padding(10)
+      .background(StoryHomeColors.env1.opacity(0.92))
+      .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+    case .failed(let message):
+      HStack(spacing: 8) {
+        Text(message)
+          .font(StoryHomeType.meta)
+          .foregroundStyle(StoryHomeColors.paper)
+          .lineLimit(2)
+        Spacer()
+        Button("Retry") {
+          styleReloadID += 1
+          mapLoadState = .loading
+        }
+        .font(StoryHomeType.control)
+        .fontWeight(.semibold)
+        .foregroundStyle(StoryHomeColors.navy)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 36)
+        .background(StoryHomeColors.gold)
+        .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+      }
+      .padding(10)
+      .background(StoryHomeColors.env1.opacity(0.95))
+      .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+    case .ready:
+      EmptyView()
+    }
   }
 
   private var mapChromeDock: some View {
@@ -323,11 +468,40 @@ struct ResearchWorkspaceView: View {
         .foregroundStyle(StoryHomeColors.gold)
         .padding(.top, 4)
       HStack(spacing: 6) {
+        chromeButton("Terrain", active: terrain3D) {
+          terrain3D = true
+        }
         chromeButton("2D", active: !terrain3D) { terrain3D = false }
         chromeButton("3D", active: terrain3D) { terrain3D = true }
         chromeButton("Parcels", active: showParcels) { showParcels.toggle() }
       }
-      Text("3D drapes USGS 3DEP DEM when MapLibre Native terrain is available. Pitch always tilts.")
+      if terrain3D {
+        VStack(alignment: .leading, spacing: 6) {
+          Text("RELIEF")
+            .font(StoryHomeType.monoMeta)
+            .foregroundStyle(StoryHomeColors.gold)
+          Text("Natural ──── Enhanced")
+            .font(StoryHomeType.caption)
+            .foregroundStyle(StoryHomeColors.muted)
+          Slider(value: $reliefSlider, in: 0...1)
+            .tint(StoryHomeColors.gold)
+          Text("VIEW HEIGHT")
+            .font(StoryHomeType.monoMeta)
+            .foregroundStyle(StoryHomeColors.gold)
+            .padding(.top, 4)
+          Text("Low ──── High")
+            .font(StoryHomeType.caption)
+            .foregroundStyle(StoryHomeColors.muted)
+          Slider(value: $viewHeight, in: 0...1)
+            .tint(StoryHomeColors.gold)
+          Text("Mapped elevation — not a survey.")
+            .font(StoryHomeType.caption)
+            .foregroundStyle(StoryHomeColors.muted)
+            .padding(.top, 2)
+        }
+        .padding(.top, 4)
+      }
+      Text("Relief changes DEM mesh exaggeration. View height changes camera pitch (presentation only). Rotate and tilt stay on in 3D.")
         .font(StoryHomeType.caption)
         .foregroundStyle(StoryHomeColors.muted)
     }
@@ -734,6 +908,7 @@ struct ResearchWorkspaceView: View {
 
   @ViewBuilder
   private var analysisBody: some View {
+    housingContextBlock
     if let flood, flood.userReveal == true, let headline = flood.headline {
       evidenceBlock("Flood", headline: headline, detail: flood.detail, honesty: flood.honesty)
     }
@@ -749,11 +924,58 @@ struct ResearchWorkspaceView: View {
     if let zoning = environment?.zoningContext, zoning.userReveal == true, let headline = zoning.headline {
       evidenceBlock("Zoning", headline: headline, detail: zoning.detail, honesty: zoning.honesty)
     }
-    if flood?.userReveal != true
+    if housing == nil
+      && flood?.userReveal != true
       && environment?.wetlands?.userReveal != true
       && environment?.place?.userReveal != true
     {
-      Text("No flood or environment facts to reveal on this point yet. Archie does not invent zoning districts.")
+      Text(housingStatus ?? "No flood or environment facts to reveal on this point yet. Archie does not invent zoning districts.")
+        .font(StoryHomeType.meta)
+        .foregroundStyle(StoryHomeColors.muted)
+    }
+  }
+
+  @ViewBuilder
+  private var housingContextBlock: some View {
+    if let housing, housing.userReveal != false {
+      VStack(alignment: .leading, spacing: 6) {
+        Text("LOCAL HOUSING CONTEXT")
+          .font(StoryHomeType.monoMeta)
+          .foregroundStyle(StoryHomeColors.gold)
+        if let population = housing.population {
+          dataRow("Population", Int(population).formatted())
+        }
+        if let households = housing.households {
+          dataRow("Households", Int(households).formatted())
+        }
+        if let renter = housing.renterShare {
+          dataRow("Renter households", "\(Int((renter * 100).rounded()))%")
+        }
+        if let vacancy = housing.vacancyRate {
+          dataRow("Vacancy", "\(Int((vacancy * 100).rounded()))%")
+        }
+        if let income = housing.medianHouseholdIncome {
+          dataRow("Median household income", income.formatted(.currency(code: "USD").precision(.fractionLength(0))))
+        }
+        let geo = [housing.geographyLabel, housing.vintageLabel].compactMap { $0 }.joined(separator: " · ")
+        if !geo.isEmpty {
+          Text(geo)
+            .font(StoryHomeType.caption)
+            .foregroundStyle(StoryHomeColors.muted)
+        }
+        if let honesty = housing.honesty, !honesty.isEmpty {
+          Text(honesty)
+            .font(StoryHomeType.caption)
+            .foregroundStyle(StoryHomeColors.muted)
+        } else {
+          Text("U.S. Census Bureau ACS 5-year tract estimate for the parcel pin — surrounding housing evidence, not a custom outline count.")
+            .font(StoryHomeType.caption)
+            .foregroundStyle(StoryHomeColors.muted)
+        }
+      }
+      .padding(.vertical, 6)
+    } else if let housingStatus {
+      Text(housingStatus)
         .font(StoryHomeType.meta)
         .foregroundStyle(StoryHomeColors.muted)
     }
@@ -845,6 +1067,7 @@ struct ResearchWorkspaceView: View {
         .font(StoryHomeType.meta)
         .foregroundStyle(StoryHomeColors.muted)
       if selected != nil {
+        housingContextBlock
         Button {
           Task { await saveStudy() }
         } label: {
@@ -962,6 +1185,63 @@ struct ResearchWorkspaceView: View {
     return parts.isEmpty ? "Property" : parts.joined(separator: " · ")
   }
 
+  private func backFromResearch() {
+    // Dismiss desk first so drawer Home is tappable (system sheet otherwise covers it).
+    sheetPresented = false
+    chromePanel = nil
+    propertySearchOpen = false
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+      openDrawer()
+    }
+  }
+
+  private func runPropertySearch() async {
+    let q = propertySearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard q.count >= 2 else {
+      propertySearchError = "Enter at least 2 characters."
+      propertySearchHits = []
+      propertySearchDidRun = false
+      return
+    }
+    guard let token = auth.accessToken else {
+      propertySearchError = "Sign in required."
+      propertySearchDidRun = false
+      return
+    }
+    propertySearchBusy = true
+    propertySearchError = nil
+    propertySearchDidRun = false
+    defer { propertySearchBusy = false }
+    do {
+      let payload = try await api.searchProperties(accessToken: token, query: q)
+      propertySearchHits = payload.results
+      propertySearchDidRun = true
+      if let err = payload.error, !err.isEmpty {
+        propertySearchError = err
+      }
+    } catch {
+      propertySearchHits = []
+      propertySearchDidRun = true
+      propertySearchError = error.localizedDescription
+    }
+  }
+
+  private func selectSearchHit(_ hit: PropertySearchHitDTO) {
+    guard !hit.propId.isEmpty else { return }
+    let lat = hit.centroidLat ?? 30.85
+    let lng = hit.centroidLng ?? -94.95
+    let pick = ResearchMapView.ParcelPick(propId: hit.propId, latitude: lat, longitude: lng)
+    selected = pick
+    destination = .property
+    propertyDetail = nil
+    propertySearchOpen = false
+    propertySearchHits = []
+    cameraFocus = .init(latitude: lat, longitude: lng, zoom: 15)
+    sheetPresented = true
+    sheetDetent = .medium
+    Task { await loadProperty(pick) }
+  }
+
   private func loadProperty(_ pick: ResearchMapView.ParcelPick) async {
     guard let token = auth.accessToken else {
       status = "Sign in required."
@@ -970,6 +1250,8 @@ struct ResearchWorkspaceView: View {
     busy = true
     status = nil
     prospectMsg = nil
+    housing = nil
+    housingStatus = nil
     defer { busy = false }
     do {
       let payload = try await api.getProperty(
@@ -988,9 +1270,48 @@ struct ResearchWorkspaceView: View {
       parcelIntel = nil
       parcelHonesty = nil
       deskStatus = nil
+      await loadHousingContext()
     } catch {
       property = nil
       status = error.localizedDescription
+    }
+  }
+
+  private func loadHousingContext() async {
+    guard let token = auth.accessToken else { return }
+    guard let prop = property,
+          let source = prop.source, !source.isEmpty,
+          let fips = prop.countyFips, !fips.isEmpty
+    else {
+      housingStatus = "Select a launch-7 parcel for ACS tract population."
+      return
+    }
+    let lat = prop.centroidLat ?? selected?.latitude
+    let lng = prop.centroidLng ?? selected?.longitude
+    guard let lat, let lng else {
+      housingStatus = "Need a map point for population context."
+      return
+    }
+    do {
+      let payload = try await api.getMultifamilyParcel(
+        accessToken: token,
+        propId: prop.propId,
+        source: source,
+        countyFips: fips,
+        lat: lat,
+        lng: lng,
+        acres: prop.acres
+      )
+      housing = payload.read?.housing
+      if housing == nil {
+        housingStatus = payload.error
+          ?? "No ACS housing context for this point (launch-7 counties only)."
+      } else {
+        housingStatus = nil
+      }
+    } catch {
+      housing = nil
+      housingStatus = error.localizedDescription
     }
   }
 
@@ -1026,6 +1347,9 @@ struct ResearchWorkspaceView: View {
     if let payload = try? await floodPayload { flood = payload.flood }
     if let payload = try? await envPayload { environment = payload.environment }
     if let payload = try? await utilPayload { utilities = payload.utilities }
+    if housing == nil {
+      await loadHousingContext()
+    }
   }
 
   private func saveStudy() async {

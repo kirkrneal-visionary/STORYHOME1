@@ -78,7 +78,9 @@ Website sessions stay cookie-based (`@supabase/ssr`). Native sends `Authorizatio
 
 Research map uses **MapLibre Native** first (not MapLibre GL JS in a web view). Parcel MVT: `{API_BASE_URL}/api/parcels/{z}/{x}/{y}`. Streets / imagery / DEM stay on Story Home launch-7 endpoints. Google satellite remains server-proxied (key never in the app).
 
-**Honest gaps vs web:** full OpenFreeMap liberty style JSON; freehand Draw Market Frame + live Measure; MapLibre Native `MLNTerrain` mesh may need a Mac-side API rename after SPM resolve; marketplace map canvas; listing create/edit; Network directory; Ask Archie generative (out). See the architecture audit / internal web-parity report.
+Bundled `launch7-m1.style.json` mirrors the web light void-fill approach: paper background `#f8f4f0`, Esri `World_Terrain_Base` underlay, launch-7 vector streets/imagery, OpenFreeMap glyphs/sprite, Terrarium DEM source `story-lidar-dem`. Research 3D attempts runtime `MLNTerrain` against that DEM (Relief / View height are presentation controls). Mac must confirm the mesh drapes.
+
+**Honest gaps vs web:** full OpenFreeMap liberty layer stack; freehand Draw Market Frame + live Measure; marketplace map canvas; listing create/edit; Network directory; Ask Archie generative (out). See the architecture audit / defect-fix report.
 
 ## Do not
 
