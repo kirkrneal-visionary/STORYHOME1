@@ -27,45 +27,26 @@ struct MainTabShell: View {
       let open = nav.drawerProgress > 0.02
 
       ZStack(alignment: .leading) {
+        // Visual drawer under the sliding surface (hits handled by the overlay when open).
         AccountRevealDrawer(
           activeTab: nav.tab,
           activeArchie: nav.archieModule,
           onClose: { closeDrawer() },
-          onSelectHome: {
-            nav.openHome()
-            closeDrawer()
-          },
-          onSelectMarketplace: {
-            nav.openMarketplace()
-            closeDrawer()
-          },
-          onSelectPro: {
-            nav.openPro()
-            closeDrawer()
-          },
-          onSelectSuites: {
-            nav.openSuites()
-            closeDrawer()
-          },
-          onSelectMyHome: {
-            nav.openMyHome()
-            closeDrawer()
-          },
-          onSelectProfile: {
-            nav.openProfile()
-            closeDrawer()
-          },
-          onSelectArchie: { module in
-            nav.openArchie(module)
-            closeDrawer()
-          },
+          onSelectHome: { selectFromDrawer { nav.openHome() } },
+          onSelectMarketplace: { selectFromDrawer { nav.openMarketplace() } },
+          onSelectPro: { selectFromDrawer { nav.openPro() } },
+          onSelectSuites: { selectFromDrawer { nav.openSuites() } },
+          onSelectMyHome: { selectFromDrawer { nav.openMyHome() } },
+          onSelectProfile: { selectFromDrawer { nav.openProfile() } },
+          onSelectArchie: { module in selectFromDrawer { nav.openArchie(module) } },
           onSignOut: {
             Task { await auth.signOut() }
           }
         )
         .frame(width: width * drawerWidthFraction)
         .opacity(nav.drawerProgress > 0.001 ? 1 : 0)
-        .accessibilityHidden(nav.drawerProgress <= 0.001)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
 
         mainSurface
           .frame(width: width, height: geo.size.height)
@@ -76,22 +57,47 @@ struct MainTabShell: View {
             )
           )
           .offset(x: revealX)
-          .overlay {
-            if open {
-              Color.black.opacity(0.22 * Double(nav.drawerProgress))
-                .clipShape(
-                  RoundedRectangle(
-                    cornerRadius: StoryHomeRadius.reveal,
-                    style: .continuous
-                  )
-                )
-                .allowsHitTesting(nav.drawerProgress > 0.15)
-                .onTapGesture { closeDrawer() }
+          // MapLibre UIViewRepresentable steals taps in the reveal strip unless
+          // the sliding surface stops hit-testing while the drawer is open.
+          .allowsHitTesting(!open)
+
+        if open {
+          // Dimmed strip over the slid surface — closes drawer; does not cover menu.
+          Color.black.opacity(0.22 * Double(nav.drawerProgress))
+            .frame(width: width, height: geo.size.height)
+            .clipShape(
+              RoundedRectangle(
+                cornerRadius: StoryHomeRadius.reveal,
+                style: .continuous
+              )
+            )
+            .offset(x: revealX)
+            .allowsHitTesting(nav.drawerProgress > 0.15)
+            .onTapGesture { closeDrawer() }
+            .accessibilityHidden(true)
+
+          // Hit-test layer on top of MapLibre for the drawer width only.
+          AccountRevealDrawer(
+            activeTab: nav.tab,
+            activeArchie: nav.archieModule,
+            onClose: { closeDrawer() },
+            onSelectHome: { selectFromDrawer { nav.openHome() } },
+            onSelectMarketplace: { selectFromDrawer { nav.openMarketplace() } },
+            onSelectPro: { selectFromDrawer { nav.openPro() } },
+            onSelectSuites: { selectFromDrawer { nav.openSuites() } },
+            onSelectMyHome: { selectFromDrawer { nav.openMyHome() } },
+            onSelectProfile: { selectFromDrawer { nav.openProfile() } },
+            onSelectArchie: { module in selectFromDrawer { nav.openArchie(module) } },
+            onSignOut: {
+              Task { await auth.signOut() }
             }
-          }
-          .gesture(edgeOpenGesture(width: width))
+          )
+          .frame(width: width * drawerWidthFraction, height: geo.size.height)
+        }
       }
       .background(StoryHomeColors.env0)
+      // Keep edge drag on the shell so close-drag still works while map hits are off.
+      .gesture(edgeOpenGesture(width: width))
     }
     .ignoresSafeArea(.keyboard)
     .environment(nav)
@@ -138,6 +144,8 @@ struct MainTabShell: View {
   }
 
   private func openDrawer() {
+    // Dismiss Research desk/sheet before reveal so system sheets cannot cover Home.
+    nav.dismissResearchChrome()
     withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
       nav.drawerProgress = 1
     }
@@ -147,6 +155,15 @@ struct MainTabShell: View {
   private func closeDrawer() {
     withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
       nav.drawerProgress = 0
+    }
+  }
+
+  /// Destination first, then close — avoids racing sheet dismiss with a dead Home tap.
+  private func selectFromDrawer(_ action: () -> Void) {
+    action()
+    // Let researchChromeEpoch clear the desk sheet before the surface slides closed.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+      closeDrawer()
     }
   }
 

@@ -304,7 +304,10 @@ struct CountyStoryCover: Identifiable {
   let coverFile: String
 
   var coverURL: URL? {
-    URL(string: "https://www.storyhome.app/county-stories/pictures/\(coverFile)")
+    AppConfig.apiBaseURL
+      .appendingPathComponent("county-stories")
+      .appendingPathComponent("pictures")
+      .appendingPathComponent(coverFile)
   }
 
   static let launch: [CountyStoryCover] = [
@@ -328,11 +331,25 @@ private struct CountyStoryTile: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       ZStack {
-        StoryHomeColors.env2
+        // Honest empty well while the cover loads — not a fake photo.
+        LinearGradient(
+          colors: [StoryHomeColors.env2, StoryHomeColors.env1],
+          startPoint: .topLeading,
+          endPoint: .bottomTrailing
+        )
         if let url = county.coverURL {
           AsyncImage(url: url) { phase in
-            if case .success(let image) = phase {
+            switch phase {
+            case .success(let image):
               image.resizable().scaledToFill()
+            case .failure:
+              Text(String(county.shortName.prefix(1)))
+                .font(.system(size: 36, weight: .semibold))
+                .foregroundStyle(StoryHomeColors.gold.opacity(0.55))
+            case .empty:
+              ProgressView().tint(StoryHomeColors.gold.opacity(0.7))
+            @unknown default:
+              EmptyView()
             }
           }
         }

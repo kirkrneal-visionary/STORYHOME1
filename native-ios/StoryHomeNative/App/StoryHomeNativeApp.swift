@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct StoryHomeNativeApp: App {
   @State private var auth = AuthSessionStore()
+  @Environment(\.scenePhase) private var scenePhase
 
   var body: some Scene {
     WindowGroup {
@@ -11,6 +12,10 @@ struct StoryHomeNativeApp: App {
         .preferredColorScheme(.dark)
         .task {
           await auth.bootstrap()
+        }
+        .onChange(of: scenePhase) { _, phase in
+          guard phase == .active, auth.isSignedIn else { return }
+          Task { await auth.refreshSessionIfNeeded() }
         }
     }
   }
