@@ -145,9 +145,11 @@ struct ResearchWorkspaceView: View {
         viewHeight: viewHeight,
         locateRequestID: locateRequestID,
         styleReloadID: styleReloadID,
+        mapInteractionsEnabled: nav.drawerProgress < 0.05,
         onLoadStateChange: { mapLoadState = $0 }
       )
       .ignoresSafeArea()
+      .allowsHitTesting(nav.drawerProgress < 0.05)
 
       VStack(spacing: 10) {
         workspaceBar

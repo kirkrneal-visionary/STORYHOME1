@@ -162,6 +162,22 @@ struct MarketStudyListView: View {
     .buttonStyle(.plain)
   }
 
+  /// Web-friendly relative/absolute stamp — avoid raw ISO flat strings.
+  private static func formatUpdated(_ raw: String?) -> String? {
+    guard let raw, !raw.isEmpty else { return nil }
+    let iso = ISO8601DateFormatter()
+    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    var date = iso.date(from: raw)
+    if date == nil {
+      iso.formatOptions = [.withInternetDateTime]
+      date = iso.date(from: raw)
+    }
+    guard let date else { return raw }
+    let formatter = RelativeDateTimeFormatter()
+    formatter.unitsStyle = .short
+    return formatter.localizedString(for: date, relativeTo: Date())
+  }
+
   private func reload() async {
     guard let token = auth.accessToken else {
       status = "Sign in required."
@@ -176,11 +192,15 @@ struct MarketStudyListView: View {
       for folder in folders.folders {
         let payload = try await api.listMarketFrames(accessToken: token, folderId: folder.id)
         for frame in payload.frames {
-          listed.append(
+              listed.append(
             ListedStudy(
               id: frame.id,
               name: frame.name ?? "Market Study",
-              subtitle: [folder.countyName, folder.name, frame.updatedAt]
+              subtitle: [
+                folder.countyName,
+                folder.name,
+                Self.formatUpdated(frame.updatedAt),
+              ]
                 .compactMap { $0 }
                 .joined(separator: " · "),
               lat: frame.mapCenterLat,

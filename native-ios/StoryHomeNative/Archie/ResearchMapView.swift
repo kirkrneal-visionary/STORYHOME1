@@ -41,6 +41,8 @@ struct ResearchMapView: UIViewRepresentable {
   var viewHeight: Double
   var locateRequestID: Int
   var styleReloadID: Int
+  /// When false, UIKit map stops eating taps (account drawer reveal strip).
+  var mapInteractionsEnabled: Bool = true
   var onLoadStateChange: ((ResearchMapLoadState) -> Void)?
 
   struct ParcelPick {
@@ -89,6 +91,7 @@ struct ResearchMapView: UIViewRepresentable {
   func updateUIView(_ map: MLNMapView, context: Context) {
     context.coordinator.onParcelPicked = onParcelPicked
     context.coordinator.onLoadStateChange = onLoadStateChange
+    map.isUserInteractionEnabled = mapInteractionsEnabled
     context.coordinator.applyBasemap(basemap)
     context.coordinator.applyParcelsVisible(showParcels)
     context.coordinator.applySelection(selectedPropId)

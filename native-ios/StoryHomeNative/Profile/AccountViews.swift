@@ -14,6 +14,9 @@ struct ProfileView: View {
   @State private var note = ""
   @State private var saving = false
   @State private var showContact = false
+  /// Prevents server hydrate from wiping in-progress edits (incl. after a failed Save).
+  @State private var draftDirty = false
+  @State private var hydrating = false
 
   var body: some View {
     NavigationStack {
@@ -40,14 +43,27 @@ struct ProfileView: View {
           }
         }
       }
-      .onAppear { hydrate() }
-      .onChange(of: auth.fullName) { _, _ in hydrate() }
+      .onAppear {
+        if !draftDirty { hydrate() }
+      }
+      .onChange(of: auth.fullName) { _, _ in
+        if !draftDirty { hydrate() }
+      }
+      .onChange(of: fullName) { _, _ in markDraftDirty() }
+      .onChange(of: phone) { _, _ in markDraftDirty() }
+      .onChange(of: website) { _, _ in markDraftDirty() }
+      .onChange(of: bio) { _, _ in markDraftDirty() }
       .sheet(isPresented: $showContact) {
         ContactView()
           .presentationDetents([.medium])
           .presentationBackground(StoryHomeColors.env1)
       }
     }
+  }
+
+  private func markDraftDirty() {
+    guard !hydrating else { return }
+    draftDirty = true
   }
 
   private var identity: some View {
@@ -175,26 +191,51 @@ struct ProfileView: View {
   }
 
   private func hydrate() {
+    hydrating = true
     fullName = auth.fullName ?? ""
     phone = auth.phone ?? ""
     website = auth.website ?? ""
     bio = auth.bio ?? ""
+    draftDirty = false
+    // onChange can fire after this stack frame — clear the gate next turn.
+    DispatchQueue.main.async { hydrating = false }
   }
 
   private func save() async {
     saving = true
     note = ""
     defer { saving = false }
+    let draftName = fullName
+    let draftPhone = phone
+    let draftWebsite = website
+    let draftBio = bio
     do {
       try await auth.updateProfile(
-        fullName: fullName,
-        phone: phone,
-        website: website,
-        bio: bio
+        fullName: draftName,
+        phone: draftPhone,
+        website: draftWebsite,
+        bio: draftBio
       )
+      // Keep the typed draft; mark clean only after confirmed write.
+      fullName = draftName
+      phone = draftPhone
+      website = draftWebsite
+      bio = draftBio
+      draftDirty = false
       note = "Saved."
     } catch {
-      note = "Couldn't save your profile. Try again."
+      // Never wipe drafts on failure — restore typed values explicitly.
+      fullName = draftName
+      phone = draftPhone
+      website = draftWebsite
+      bio = draftBio
+      draftDirty = true
+      let detail = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+      if detail.isEmpty || detail.localizedCaseInsensitiveContains("couldn't save") {
+        note = "Couldn't save your profile. Try again."
+      } else {
+        note = "Couldn't save your profile. \(detail)"
+      }
     }
   }
 }

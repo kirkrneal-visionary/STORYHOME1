@@ -30,6 +30,10 @@ final class AppNavigation {
 
   func openHome() {
     dismissResearchChrome()
+    // Next Archie entry returns to Research map (logo / dock contract).
+    if tab == .archie {
+      archieModule = .research
+    }
     tab = .home
   }
 

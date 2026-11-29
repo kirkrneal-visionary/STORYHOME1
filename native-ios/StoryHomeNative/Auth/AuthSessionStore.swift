@@ -155,7 +155,12 @@ final class AuthSessionStore {
   }
 
   func updateProfile(fullName: String, phone: String, website: String, bio: String) async throws {
-    guard let client, let userId else {
+    guard let client else {
+      throw APIErrorLike(message: "Sign in required.")
+    }
+    // Refresh before write — expired access tokens surface as opaque save failures.
+    await refreshSessionIfNeeded()
+    guard let uid = session?.user.id else {
       throw APIErrorLike(message: "Sign in required.")
     }
     struct Patch: Encodable {
@@ -164,15 +169,30 @@ final class AuthSessionStore {
       let website: String
       let bio: String
     }
-    try await client
+    struct Row: Decodable {
+      let full_name: String?
+      let phone: String?
+      let website: String?
+      let bio: String?
+    }
+    // Match web `updateMyProfile`: update own row; select confirms RLS wrote.
+    let row: Row = try await client
       .from("profiles")
-      .update(Patch(full_name: fullName, phone: phone, website: website, bio: bio))
-      .eq("id", value: userId)
+      .update(Patch(
+        full_name: fullName,
+        phone: phone,
+        website: website,
+        bio: bio
+      ))
+      .eq("id", value: uid)
+      .select("full_name, phone, website, bio")
+      .single()
       .execute()
-    self.fullName = fullName
-    self.phone = phone
-    self.website = website
-    self.bio = bio
+      .value
+    self.fullName = row.full_name ?? fullName
+    self.phone = row.phone ?? phone
+    self.website = row.website ?? website
+    self.bio = row.bio ?? bio
   }
 
   private struct APIErrorLike: LocalizedError {
