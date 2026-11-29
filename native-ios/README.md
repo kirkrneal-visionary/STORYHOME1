@@ -34,7 +34,7 @@ Before App Store cutover: decide whether native reclaims `app.storyhome.mobile` 
 
 You do **not** need Homebrew, XcodeGen, or Terminal for the normal path. The Xcode project is checked in.
 
-1. If you do not already have secrets: copy `Config/Secrets.example.xcconfig` → `Config/Secrets.xcconfig` and fill public values only (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `API_BASE_URL`). Never put the service-role key here.
+1. Secrets: the Xcode project uses **checked-in** `Config/Secrets.example.xcconfig` as its base config (so Config is not red on a fresh clone). For real values, copy that file in Finder to **`Config/Secrets.xcconfig`** (exact name and folder — capital `S`, ends in `.xcconfig`) and fill public values only (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `API_BASE_URL`). Do **not** add `Secrets.xcconfig` to the Xcode project; the example file already loads it when present. Never put the service-role key here.
 2. In Finder, open `native-ios/StoryHomeNative.xcodeproj` (double-click).
 3. If Xcode asks to resolve packages, allow it. If packages are missing, add these two Swift packages (File → Add Package Dependencies…):
    - [supabase-swift](https://github.com/supabase/supabase-swift) (from 2.0.0) — product **Supabase**
@@ -42,6 +42,8 @@ You do **not** need Homebrew, XcodeGen, or Terminal for the normal path. The Xco
 4. Select a physical iPhone or simulator → **Run**
 
 `API_BASE_URL` should be `https://www.storyhome.app` (same deployment as `storyhome-1-eqmg`).
+
+If Config still looks wrong after updating: in Finder open `native-ios/Config` and rename your filled file to exactly `Secrets.xcconfig` (do not re-add it in Xcode). Simulator / “Any iOS Device” download prompts are Mac/Xcode setup, not this repo.
 
 ### Maintainers only (optional regenerate)
 

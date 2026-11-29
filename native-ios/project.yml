@@ -18,8 +18,9 @@ configs:
   Debug: debug
   Release: release
 configFiles:
-  Debug: Config/Secrets.xcconfig
-  Release: Config/Secrets.xcconfig
+  # Checked-in base; optional Config/Secrets.xcconfig is #include?'d from the example.
+  Debug: Config/Secrets.example.xcconfig
+  Release: Config/Secrets.example.xcconfig
 packages:
   Supabase:
     url: https://github.com/supabase/supabase-swift

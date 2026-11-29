@@ -41,7 +41,7 @@ final class AuthSessionStore {
   func bootstrap() async {
     defer { isBootstrapping = false }
     guard let client else {
-      lastError = "Add Config/Secrets.xcconfig (see Secrets.example.xcconfig)."
+      lastError = "Copy Config/Secrets.example.xcconfig → Config/Secrets.xcconfig and fill values."
       return
     }
     do {

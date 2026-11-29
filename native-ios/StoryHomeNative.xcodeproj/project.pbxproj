@@ -43,7 +43,6 @@
 		467FD2CA54F247A092BF3B15 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		ECFEE01D784D45C38FFE8AD2 /* launch7-m1.style.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "launch7-m1.style.json"; sourceTree = "<group>"; };
 		50C167EE917E45E790F2A1B4 /* Secrets.example.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.example.xcconfig; sourceTree = "<group>"; };
-		89EECF5BC0AC40EDA5A4F218 /* Secrets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -70,7 +69,6 @@
 			isa = PBXGroup;
 			children = (
 				50C167EE917E45E790F2A1B4 /* Secrets.example.xcconfig */,
-				89EECF5BC0AC40EDA5A4F218 /* Secrets.xcconfig */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -267,7 +265,7 @@
 /* Begin XCBuildConfiguration section */
 		75A3C967F4294907B4D29B35 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 89EECF5BC0AC40EDA5A4F218 /* Secrets.xcconfig */;
+			baseConfigurationReference = 50C167EE917E45E790F2A1B4 /* Secrets.example.xcconfig */;
 			buildSettings = {
 
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -324,7 +322,7 @@
 		};
 		A44EBCA23CC546A98293EB3B /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 89EECF5BC0AC40EDA5A4F218 /* Secrets.xcconfig */;
+			baseConfigurationReference = 50C167EE917E45E790F2A1B4 /* Secrets.example.xcconfig */;
 			buildSettings = {
 
 				ALWAYS_SEARCH_USER_PATHS = NO;
