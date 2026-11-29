@@ -170,6 +170,23 @@ actor StoryHomeAPIClient {
     )
   }
 
+  /// Bounded public CAD parcel search for listing fill — not MLS, not deeds.
+  func searchCadParcels(
+    query: String,
+    source: String?,
+    limit: Int = 20
+  ) async throws -> CadParcelSearchPayload {
+    var items: [URLQueryItem] = [
+      .init(name: "q", value: query),
+      .init(name: "limit", value: String(limit)),
+      .init(name: "field", value: "all"),
+    ]
+    if let source, !source.isEmpty {
+      items.append(.init(name: "source", value: source))
+    }
+    return try await getPublicFlexible(queryURL("api/parcels/search", items))
+  }
+
   func saveProspect(
     accessToken: String,
     request: SaveProspectRequest
@@ -316,7 +333,19 @@ actor StoryHomeAPIClient {
     req.httpMethod = "GET"
     req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
     req.setValue("application/json", forHTTPHeaderField: "Accept")
-    let (data, response) = try await session.data(for: req)
+    return try await decodeFlexible(req)
+  }
+
+  /// Public CAD search — no Bearer required (same as web bounded parcel search).
+  private func getPublicFlexible<T: Decodable>(_ url: URL) async throws -> T {
+    var req = URLRequest(url: url)
+    req.httpMethod = "GET"
+    req.setValue("application/json", forHTTPHeaderField: "Accept")
+    return try await decodeFlexible(req)
+  }
+
+  private func decodeFlexible<T: Decodable>(_ request: URLRequest) async throws -> T {
+    let (data, response) = try await session.data(for: request)
     guard let http = response as? HTTPURLResponse else {
       throw APIError(status: -1, message: "No HTTP response")
     }
@@ -922,6 +951,25 @@ enum LaunchCounty: String, CaseIterable, Identifiable {
     case .walker: return "Walker"
     }
   }
+}
+
+struct CadParcelSearchPayload: Decodable {
+  let parcels: [CadParcelHitDTO]?
+  let error: String?
+}
+
+/// Decoded via `convertFromSnakeCase` from `/api/parcels/search`.
+struct CadParcelHitDTO: Decodable, Identifiable {
+  let id: String
+  let source: String?
+  let propId: String?
+  let ownerName: String?
+  let situsAddress: String?
+  let situsCity: String?
+  let situsZip: String?
+  let legalAcreage: Double?
+  let centroidLat: Double?
+  let centroidLng: Double?
 }
 
 struct SaveProspectRequest: Encodable {
