@@ -1,12 +1,32 @@
 import SwiftUI
 
-/// Story Pro dock tab — web `/portal` tools + My Listings from the same `listings` table.
-/// Archie stays on the Archie dock. No billing. No invented CRM.
+/// Story Pro dock tab — mirrors web `/portal` tabs with real backends.
+/// Archie stays on the Archie dock. No billing. No office-from-TREC. No seller scores.
 struct ProWorkspaceView: View {
   @Environment(AuthSessionStore.self) private var auth
   @Environment(AppNavigation.self) private var nav
   @Environment(ListingCatalog.self) private var catalog
   var openDrawer: () -> Void
+
+  @State private var tab: ProTab = .tools
+
+  enum ProTab: String, CaseIterable, Identifiable {
+    case tools, listings, buyers, sellers, clientHomes, community, network, office
+    var id: String { rawValue }
+
+    var label: String {
+      switch self {
+      case .tools: return "Tools"
+      case .listings: return "Listings"
+      case .buyers: return "Buyers"
+      case .sellers: return "Sellers"
+      case .clientHomes: return "Client Homes"
+      case .community: return "Community"
+      case .network: return "Network"
+      case .office: return "Office"
+      }
+    }
+  }
 
   var body: some View {
     NavigationStack {
@@ -15,12 +35,12 @@ struct ProWorkspaceView: View {
         VStack(spacing: 0) {
           OverlayHeader(openDrawer: openDrawer)
           ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 18) {
               Text("Story Pro")
                 .font(StoryHomeType.pageTitle)
                 .foregroundStyle(StoryHomeColors.paper)
 
-              Text("Your workspace on this login. Research tools live in Archie — same accounts and gates as the website.")
+              Text("Workspace on this login. Research lives in Archie — same accounts and gates as the website.")
                 .font(StoryHomeType.meta)
                 .foregroundStyle(StoryHomeColors.muted)
 
@@ -36,7 +56,28 @@ struct ProWorkspaceView: View {
                 }
               }
 
-              myListings
+              tabChips
+
+              Group {
+                switch tab {
+                case .tools:
+                  ProToolsPanel()
+                case .listings:
+                  ProListingsPanel()
+                case .buyers:
+                  ProBuyersPanel()
+                case .sellers:
+                  ProSellersPanel()
+                case .clientHomes:
+                  ProClientHomesPanel()
+                case .community:
+                  ProCommunityPanel()
+                case .network:
+                  ProNetworkPanel()
+                case .office:
+                  ProOfficePanel()
+                }
+              }
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -48,26 +89,22 @@ struct ProWorkspaceView: View {
     }
   }
 
-  private var myListings: some View {
-    let mine = auth.userId.map { catalog.mine(agentId: $0) } ?? []
-    return VStack(alignment: .leading, spacing: 12) {
-      Text("MY LISTINGS")
-        .font(StoryHomeType.monoSection)
-        .tracking(1.2)
-        .foregroundStyle(StoryHomeColors.gold)
-
-      if catalog.loading && catalog.listings.isEmpty {
-        ProgressView().tint(StoryHomeColors.gold)
-      } else if mine.isEmpty {
-        Text("No listings on this login yet. New listings are created in Story Pro on the website.")
-          .font(StoryHomeType.meta)
-          .foregroundStyle(StoryHomeColors.muted)
-      } else {
-        ForEach(mine) { listing in
-          NavigationLink {
-            ListingDetailView(listing: listing)
+  private var tabChips: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        ForEach(ProTab.allCases) { item in
+          Button {
+            tab = item
           } label: {
-            ListingCardView(listing: listing, dense: true)
+            Text(item.label)
+              .font(StoryHomeType.monoMeta)
+              .foregroundStyle(
+                tab == item ? StoryHomeColors.gold : StoryHomeColors.paper.opacity(0.75)
+              )
+              .padding(.horizontal, 10)
+              .frame(minHeight: 36)
+              .background(tab == item ? StoryHomeColors.navy : StoryHomeColors.env2.opacity(0.85))
+              .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
           }
           .buttonStyle(.plain)
         }

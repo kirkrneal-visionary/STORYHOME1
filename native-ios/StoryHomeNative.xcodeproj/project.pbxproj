@@ -36,6 +36,8 @@
 		AA4A0104A44A4400000002 /* Listings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0104A44A4400000001 /* Listings.swift */; };
 		AA4A0105A55A5500000002 /* ProWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0105A55A5500000001 /* ProWorkspaceView.swift */; };
 		AA4A0106A66A6600000002 /* AccountViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0106A66A6600000001 /* AccountViews.swift */; };
+		AA4A0113B11B1100000002 /* ProFinanceMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0113B11B1100000001 /* ProFinanceMath.swift */; };
+		AA4A0114B22B2200000002 /* ProPortalPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0114B22B2200000001 /* ProPortalPanels.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -69,6 +71,8 @@
 		AA4A0104A44A4400000001 /* Listings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Listings.swift; sourceTree = "<group>"; };
 		AA4A0105A55A5500000001 /* ProWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProWorkspaceView.swift; sourceTree = "<group>"; };
 		AA4A0106A66A6600000001 /* AccountViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountViews.swift; sourceTree = "<group>"; };
+		AA4A0113B11B1100000001 /* ProFinanceMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProFinanceMath.swift; sourceTree = "<group>"; };
+		AA4A0114B22B2200000001 /* ProPortalPanels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProPortalPanels.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -157,6 +161,8 @@
 			children = (
 				AA4A0104A44A4400000001 /* Listings.swift */,
 				AA4A0105A55A5500000001 /* ProWorkspaceView.swift */,
+				AA4A0113B11B1100000001 /* ProFinanceMath.swift */,
+				AA4A0114B22B2200000001 /* ProPortalPanels.swift */,
 			);
 			path = Market;
 			sourceTree = "<group>";
@@ -332,6 +338,8 @@
 				AA4A0109A99A9900000002 /* HomeDrawMapView.swift in Sources */,
 				AA4A0104A44A4400000002 /* Listings.swift in Sources */,
 				AA4A0105A55A5500000002 /* ProWorkspaceView.swift in Sources */,
+				AA4A0113B11B1100000002 /* ProFinanceMath.swift in Sources */,
+				AA4A0114B22B2200000002 /* ProPortalPanels.swift in Sources */,
 				AA4A0106A66A6600000002 /* AccountViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
