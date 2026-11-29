@@ -16,7 +16,15 @@ enum AppConfig {
 
   static var isConfigured: Bool {
     let key = supabaseAnonKey
-    return !key.isEmpty && key != "REPLACE_ME" && supabaseURL.host != "example.supabase.co"
+    guard !key.isEmpty,
+          key != "REPLACE_ME",
+          key != "YOUR_ANON_KEY"
+    else { return false }
+    guard let host = supabaseURL.host,
+          host != "example.supabase.co",
+          host != "YOUR_PROJECT.supabase.co"
+    else { return false }
+    return true
   }
 
   private static func string(for key: String) -> String? {
