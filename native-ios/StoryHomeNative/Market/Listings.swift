@@ -692,7 +692,8 @@ private struct MarketplaceMoreFiltersSheet: View {
   }
 }
 
-private extension Double {
+extension Double {
+  /// Whole numbers as ints; otherwise compact float (beds/baths meta lines).
   var clean: String {
     if truncatingRemainder(dividingBy: 1) == 0 {
       return String(Int(self))
