@@ -19,7 +19,7 @@ Not a `WKWebView` wrapper of the website.
 
 ## Environment limitation
 
-This cloud Linux agent **cannot** run Xcode, sign, or install on an iPhone. Swift sources here are scaffolding. Proof of compile/sign/device behavior requires a Mac with Xcode (or the existing macOS GitHub Actions runners once a workflow is added for `native-ios/`).
+This cloud Linux agent **cannot** run Xcode, sign, or install on an iPhone. Swift sources here are scaffolding. Proof of compile/sign/device behavior requires a Mac with Xcode.
 
 ## Bundle identity
 
@@ -30,18 +30,22 @@ This cloud Linux agent **cannot** run Xcode, sign, or install on an iPhone. Swif
 
 Before App Store cutover: decide whether native reclaims `app.storyhome.mobile` (same ASC record) or ships under `app.storyhome.native`. Audit signing, entitlements, Universal Links, and session cutover first. See the architecture audit in the Project store.
 
-## Open on a Mac
+## Open on a Mac (no Homebrew)
 
-1. Install [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
-2. Copy `Config/Secrets.example.xcconfig` → `Config/Secrets.xcconfig` and fill public values only (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `API_BASE_URL`). Never put the service-role key here.
-3. From this folder: `xcodegen generate`
-4. Open `StoryHomeNative.xcodeproj`
-5. Add SPM packages if XcodeGen did not resolve them (see `project.yml`):
-   - [supabase-swift](https://github.com/supabase/supabase-swift)
-   - [maplibre-gl-native-distribution](https://github.com/maplibre/maplibre-gl-native-distribution)
-6. Select a physical iPhone or simulator → Run
+You do **not** need Homebrew, XcodeGen, or Terminal for the normal path. The Xcode project is checked in.
+
+1. If you do not already have secrets: copy `Config/Secrets.example.xcconfig` → `Config/Secrets.xcconfig` and fill public values only (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `API_BASE_URL`). Never put the service-role key here.
+2. In Finder, open `native-ios/StoryHomeNative.xcodeproj` (double-click).
+3. If Xcode asks to resolve packages, allow it. If packages are missing, add these two Swift packages (File → Add Package Dependencies…):
+   - [supabase-swift](https://github.com/supabase/supabase-swift) (from 2.0.0) — product **Supabase**
+   - [maplibre-gl-native-distribution](https://github.com/maplibre/maplibre-gl-native-distribution) (from 6.0.0) — product **MapLibre**
+4. Select a physical iPhone or simulator → **Run**
 
 `API_BASE_URL` should be `https://www.storyhome.app` (same deployment as `storyhome-1-eqmg`).
+
+### Maintainers only (optional regenerate)
+
+`project.yml` remains for XcodeGen if someone already has it installed. Prefer editing the checked-in `StoryHomeNative.xcodeproj` when adding files so Kirk’s open path stays brew-free. Do not ask anyone to install Homebrew for this app.
 
 ## Backend auth for native
 
@@ -55,5 +59,6 @@ Research map uses **MapLibre Native** first (not MapLibre GL JS in a web view). 
 
 - Delete or break `mobile/` Capacitor until native is verified
 - Embed `SUPABASE_SERVICE_ROLE_KEY` or other server secrets
+- Commit `Config/Secrets.xcconfig` (keep `Secrets.example.xcconfig` only)
 - Silently enable gated-off features (billing, public Stories publish, DevPass, etc.)
 - Ask anyone to run npm for this folder — Swift/Xcode only

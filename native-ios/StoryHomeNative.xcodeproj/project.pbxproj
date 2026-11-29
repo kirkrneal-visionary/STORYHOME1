@@ -1,0 +1,486 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		5DE7A0660BCF49EE9377C915 /* StoryHomeNativeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBB8CC3E2FD74A0DA619D1BD /* StoryHomeNativeApp.swift */; };
+		9BC2820E57B54035BBEE3C54 /* ArchieJourneyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4E27B996EB24E0EAB0F3B71 /* ArchieJourneyView.swift */; };
+		296B7B10356E4FDB87B09C1F /* ResearchMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D119D4CD2B4135BB54850D /* ResearchMapView.swift */; };
+		844006F65E4A44DEB04AB4FE /* AuthSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2BE64EFF80A4F61BA26EA98 /* AuthSessionStore.swift */; };
+		F388BE8F2CB4427EBD3B11C0 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C52DD5367BC846879BE438B1 /* SignInView.swift */; };
+		B6BC81646ECE4613AF2EAC38 /* AccountRevealDrawer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DE02E12238B4C908EDE249B /* AccountRevealDrawer.swift */; };
+		4D6152F3809540D3B454D3D8 /* BottomDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1169E03646FF44F6ABBEC22D /* BottomDock.swift */; };
+		6BB82F5567DF4F0E8DC1653F /* MainTabShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CAFDC0131124F8081CE5287 /* MainTabShell.swift */; };
+		4E1B461B523B479795C53255 /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADBE8BDA0E34467889160935 /* AppConfig.swift */; };
+		1FD377364644482082ABBB72 /* StoryHomeAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FFD08D81C574327A50F7BB2 /* StoryHomeAPIClient.swift */; };
+		33E76D0D3C3C437DAB139823 /* StoryHomeColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = B71625F3005E481EA392E9C3 /* StoryHomeColors.swift */; };
+		35B96A0FF3BF4FA6A083A39B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 59D9B026982646A296CFD6FB /* Assets.xcassets */; };
+		00CA2684E86D46048DE76211 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 467FD2CA54F247A092BF3B15 /* PrivacyInfo.xcprivacy */; };
+		54746898766D4A84BD7F1B40 /* launch7-m1.style.json in Resources */ = {isa = PBXBuildFile; fileRef = ECFEE01D784D45C38FFE8AD2 /* launch7-m1.style.json */; };
+		6FE96230165D40CA9A75498D /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 310FB08DC6E7482E9BC857B4 /* Supabase */; };
+		B5D75C8F9CB34AB8ACEF159A /* MapLibre in Frameworks */ = {isa = PBXBuildFile; productRef = EFE8BB2F121C433FB8DB375E /* MapLibre */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		C879551A914C4E2591A51259 /* StoryHomeNative.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = StoryHomeNative.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DBB8CC3E2FD74A0DA619D1BD /* StoryHomeNativeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoryHomeNativeApp.swift; sourceTree = "<group>"; };
+		E4E27B996EB24E0EAB0F3B71 /* ArchieJourneyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchieJourneyView.swift; sourceTree = "<group>"; };
+		F4D119D4CD2B4135BB54850D /* ResearchMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResearchMapView.swift; sourceTree = "<group>"; };
+		F2BE64EFF80A4F61BA26EA98 /* AuthSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSessionStore.swift; sourceTree = "<group>"; };
+		C52DD5367BC846879BE438B1 /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInView.swift; sourceTree = "<group>"; };
+		4DE02E12238B4C908EDE249B /* AccountRevealDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountRevealDrawer.swift; sourceTree = "<group>"; };
+		1169E03646FF44F6ABBEC22D /* BottomDock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BottomDock.swift; sourceTree = "<group>"; };
+		0CAFDC0131124F8081CE5287 /* MainTabShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainTabShell.swift; sourceTree = "<group>"; };
+		ADBE8BDA0E34467889160935 /* AppConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConfig.swift; sourceTree = "<group>"; };
+		5FFD08D81C574327A50F7BB2 /* StoryHomeAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoryHomeAPIClient.swift; sourceTree = "<group>"; };
+		B71625F3005E481EA392E9C3 /* StoryHomeColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoryHomeColors.swift; sourceTree = "<group>"; };
+		59D9B026982646A296CFD6FB /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BE6F4C7312F343B3801EBC61 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		467FD2CA54F247A092BF3B15 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		ECFEE01D784D45C38FFE8AD2 /* launch7-m1.style.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "launch7-m1.style.json"; sourceTree = "<group>"; };
+		50C167EE917E45E790F2A1B4 /* Secrets.example.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.example.xcconfig; sourceTree = "<group>"; };
+		89EECF5BC0AC40EDA5A4F218 /* Secrets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.xcconfig; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		F03AAD7C353049358FB4911E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6FE96230165D40CA9A75498D /* Supabase in Frameworks */,
+				B5D75C8F9CB34AB8ACEF159A /* MapLibre in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		FECF71EB7EF4423EAEC17A27 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				C879551A914C4E2591A51259 /* StoryHomeNative.app */,
+			);
+			sourceTree = "<group>";
+		};
+		0B03B6DEE7DD43CF92258AEA /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				50C167EE917E45E790F2A1B4 /* Secrets.example.xcconfig */,
+				89EECF5BC0AC40EDA5A4F218 /* Secrets.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		4A4272857CCB4138B2E98726 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				DBB8CC3E2FD74A0DA619D1BD /* StoryHomeNativeApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		B4A60E53D0524FFFBE1ABA85 /* Archie */ = {
+			isa = PBXGroup;
+			children = (
+				E4E27B996EB24E0EAB0F3B71 /* ArchieJourneyView.swift */,
+				F4D119D4CD2B4135BB54850D /* ResearchMapView.swift */,
+			);
+			path = Archie;
+			sourceTree = "<group>";
+		};
+		7D116CF557AB41C88AD4B468 /* Auth */ = {
+			isa = PBXGroup;
+			children = (
+				F2BE64EFF80A4F61BA26EA98 /* AuthSessionStore.swift */,
+				C52DD5367BC846879BE438B1 /* SignInView.swift */,
+			);
+			path = Auth;
+			sourceTree = "<group>";
+		};
+		D3FE13A9BDAA4FFF96856222 /* Navigation */ = {
+			isa = PBXGroup;
+			children = (
+				4DE02E12238B4C908EDE249B /* AccountRevealDrawer.swift */,
+				1169E03646FF44F6ABBEC22D /* BottomDock.swift */,
+				0CAFDC0131124F8081CE5287 /* MainTabShell.swift */,
+			);
+			path = Navigation;
+			sourceTree = "<group>";
+		};
+		DAC07DD4E1824A93B9A3D3F3 /* Networking */ = {
+			isa = PBXGroup;
+			children = (
+				ADBE8BDA0E34467889160935 /* AppConfig.swift */,
+				5FFD08D81C574327A50F7BB2 /* StoryHomeAPIClient.swift */,
+			);
+			path = Networking;
+			sourceTree = "<group>";
+		};
+		7860F61DC2CF443791154552 /* Theme */ = {
+			isa = PBXGroup;
+			children = (
+				B71625F3005E481EA392E9C3 /* StoryHomeColors.swift */,
+			);
+			path = Theme;
+			sourceTree = "<group>";
+		};
+		59FE42E659C3429FB8A1DD39 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				ECFEE01D784D45C38FFE8AD2 /* launch7-m1.style.json */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		C0B9E772AEC24E7E983B6081 /* StoryHomeNative */ = {
+			isa = PBXGroup;
+			children = (
+				4A4272857CCB4138B2E98726 /* App */,
+				B4A60E53D0524FFFBE1ABA85 /* Archie */,
+				7D116CF557AB41C88AD4B468 /* Auth */,
+				D3FE13A9BDAA4FFF96856222 /* Navigation */,
+				DAC07DD4E1824A93B9A3D3F3 /* Networking */,
+				7860F61DC2CF443791154552 /* Theme */,
+				59FE42E659C3429FB8A1DD39 /* Resources */,
+				59D9B026982646A296CFD6FB /* Assets.xcassets */,
+				BE6F4C7312F343B3801EBC61 /* Info.plist */,
+				467FD2CA54F247A092BF3B15 /* PrivacyInfo.xcprivacy */,
+			);
+			path = StoryHomeNative;
+			sourceTree = "<group>";
+		};
+		47873630FB9147F0B28802D9 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			sourceTree = "<group>";
+		};
+		8A8AFA40B7484740917D0890 /*  */ = {
+			isa = PBXGroup;
+			children = (
+				0B03B6DEE7DD43CF92258AEA /* Config */,
+				C0B9E772AEC24E7E983B6081 /* StoryHomeNative */,
+				47873630FB9147F0B28802D9 /* Frameworks */,
+				FECF71EB7EF4423EAEC17A27 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		BE64F14B85A444108CEF0F9E /* StoryHomeNative */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 52F5075A31F94E23BA5BBC8C /* Build configuration list for PBXNativeTarget "StoryHomeNative" */;
+			buildPhases = (
+				32828C461C5A46A694D90D3F /* Sources */,
+				F03AAD7C353049358FB4911E /* Frameworks */,
+				239213F2A02C40058EAE8BD9 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = StoryHomeNative;
+			packageProductDependencies = (
+				310FB08DC6E7482E9BC857B4 /* Supabase */,
+				EFE8BB2F121C433FB8DB375E /* MapLibre */,
+			);
+			productName = StoryHomeNative;
+			productReference = C879551A914C4E2591A51259 /* StoryHomeNative.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		484A439440C94BE8A457A00C /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					BE64F14B85A444108CEF0F9E = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = 532CC7C55F604943A197D308 /* Build configuration list for PBXProject "StoryHomeNative" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 8A8AFA40B7484740917D0890;
+			packageReferences = (
+				B17E7D022E864836B0E49D40 /* XCRemoteSwiftPackageReference "supabase-swift" */,
+				1CA284290B4941A98B7C3066 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */,
+			);
+			productRefGroup = FECF71EB7EF4423EAEC17A27 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				BE64F14B85A444108CEF0F9E /* StoryHomeNative */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		239213F2A02C40058EAE8BD9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				35B96A0FF3BF4FA6A083A39B /* Assets.xcassets in Resources */,
+				00CA2684E86D46048DE76211 /* PrivacyInfo.xcprivacy in Resources */,
+				54746898766D4A84BD7F1B40 /* launch7-m1.style.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		32828C461C5A46A694D90D3F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5DE7A0660BCF49EE9377C915 /* StoryHomeNativeApp.swift in Sources */,
+				9BC2820E57B54035BBEE3C54 /* ArchieJourneyView.swift in Sources */,
+				296B7B10356E4FDB87B09C1F /* ResearchMapView.swift in Sources */,
+				844006F65E4A44DEB04AB4FE /* AuthSessionStore.swift in Sources */,
+				F388BE8F2CB4427EBD3B11C0 /* SignInView.swift in Sources */,
+				B6BC81646ECE4613AF2EAC38 /* AccountRevealDrawer.swift in Sources */,
+				4D6152F3809540D3B454D3D8 /* BottomDock.swift in Sources */,
+				6BB82F5567DF4F0E8DC1653F /* MainTabShell.swift in Sources */,
+				4E1B461B523B479795C53255 /* AppConfig.swift in Sources */,
+				1FD377364644482082ABBB72 /* StoryHomeAPIClient.swift in Sources */,
+				33E76D0D3C3C437DAB139823 /* StoryHomeColors.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		75A3C967F4294907B4D29B35 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 89EECF5BC0AC40EDA5A4F218 /* Secrets.xcconfig */;
+			buildSettings = {
+
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A44EBCA23CC546A98293EB3B /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 89EECF5BC0AC40EDA5A4F218 /* Secrets.xcconfig */;
+			buildSettings = {
+
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+								GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				ONLY_ACTIVE_ARCH = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		AAAF67BF4196436BB102C0EE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = StoryHomeNative/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.storyhome.native;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		C1AFA75CE99A44349BFF2187 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = StoryHomeNative/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.storyhome.native;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		532CC7C55F604943A197D308 /* Build configuration list for PBXProject "StoryHomeNative" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				75A3C967F4294907B4D29B35 /* Debug */,
+				A44EBCA23CC546A98293EB3B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		52F5075A31F94E23BA5BBC8C /* Build configuration list for PBXNativeTarget "StoryHomeNative" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AAAF67BF4196436BB102C0EE /* Debug */,
+				C1AFA75CE99A44349BFF2187 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		B17E7D022E864836B0E49D40 /* XCRemoteSwiftPackageReference "supabase-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/supabase/supabase-swift";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.0.0;
+			};
+		};
+		1CA284290B4941A98B7C3066 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/maplibre/maplibre-gl-native-distribution";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 6.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		310FB08DC6E7482E9BC857B4 /* Supabase */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B17E7D022E864836B0E49D40 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Supabase;
+		};
+		EFE8BB2F121C433FB8DB375E /* MapLibre */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 1CA284290B4941A98B7C3066 /* XCRemoteSwiftPackageReference "maplibre-gl-native-distribution" */;
+			productName = MapLibre;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 484A439440C94BE8A457A00C /* Project object */;
+}

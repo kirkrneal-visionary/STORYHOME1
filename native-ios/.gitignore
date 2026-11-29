@@ -1,11 +1,7 @@
-# Prefer Config/Secrets.xcconfig for machine-local keys if you replace REPLACE_ME.
-# The committed file is placeholders only.
+# Machine-local secrets — copy from Secrets.example.xcconfig. Never commit.
+Config/Secrets.xcconfig
 
-# XcodeGen output (regenerate with `xcodegen generate`)
-StoryHomeNative.xcodeproj/
-StoryHomeNative.xcworkspace/
-
-# Xcode / SPM
+# Xcode / SPM local state (project itself is checked in)
 DerivedData/
 .swiftpm/
 *.xcuserstate
@@ -16,3 +12,6 @@ xcuserdata/
 *.ipa
 *.dSYM.zip
 *.dSYM
+
+# Optional local workspace only (shared scheme lives under xcodeproj)
+StoryHomeNative.xcworkspace/
