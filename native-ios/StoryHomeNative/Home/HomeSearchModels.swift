@@ -56,26 +56,151 @@ struct HomeSearchFilters: Equatable {
   }
 
   func toListingSearch(query: String, area: HomeSearchArea?) -> ListingSearch {
-    ListingSearch(
+    let clean = sanitized()
+    return ListingSearch(
       query: query,
-      beds: beds,
-      baths: baths,
-      priceMin: Double(priceMin),
-      priceMax: Double(priceMax),
-      acresMin: Double(acresMin),
-      acresMax: Double(acresMax),
-      sqftMin: Double(sqftMin),
-      sqftMax: Double(sqftMax),
-      yearMin: Int(yearMin),
-      yearMax: Int(yearMax),
-      propertyTypes: propertyTypes,
-      garage: garage,
-      pool: pool,
-      office: office,
-      hoa: hoa,
-      statusActiveOnly: statusActiveOnly,
+      beds: clean.beds,
+      baths: clean.baths,
+      priceMin: Double(clean.priceMin),
+      priceMax: Double(clean.priceMax),
+      acresMin: Double(clean.acresMin),
+      acresMax: Double(clean.acresMax),
+      sqftMin: Double(clean.sqftMin),
+      sqftMax: Double(clean.sqftMax),
+      yearMin: Int(clean.yearMin),
+      yearMax: Int(clean.yearMax),
+      propertyTypes: clean.propertyTypes,
+      garage: clean.garage,
+      pool: clean.pool,
+      office: clean.office,
+      hoa: clean.hoa,
+      statusActiveOnly: clean.statusActiveOnly,
       area: area
     )
+  }
+
+  /// Web `sanitizeBoundFields`: when min > max, clear invalid max (keep min). Any stays unbounded.
+  func sanitized() -> HomeSearchFilters {
+    var next = self
+    let price = HomeBoundSanitize.sanitizePair(priceMin, priceMax)
+    let acres = HomeBoundSanitize.sanitizePair(acresMin, acresMax)
+    let sqft = HomeBoundSanitize.sanitizePair(sqftMin, sqftMax)
+    let year = HomeBoundSanitize.sanitizePair(yearMin, yearMax)
+    next.priceMin = price.min
+    next.priceMax = price.max
+    next.acresMin = acres.min
+    next.acresMax = acres.max
+    next.sqftMin = sqft.min
+    next.sqftMax = sqft.max
+    next.yearMin = year.min
+    next.yearMax = year.max
+    return next
+  }
+
+  mutating func applyMin(_ zone: HomeMeasureZone, nextMin: String) {
+    switch zone {
+    case .price:
+      let pair = HomeBoundSanitize.applyMinChange(priceMin, priceMax, nextMin)
+      priceMin = pair.min
+      priceMax = pair.max
+    case .acres:
+      let pair = HomeBoundSanitize.applyMinChange(acresMin, acresMax, nextMin)
+      acresMin = pair.min
+      acresMax = pair.max
+    case .sqft:
+      let pair = HomeBoundSanitize.applyMinChange(sqftMin, sqftMax, nextMin)
+      sqftMin = pair.min
+      sqftMax = pair.max
+    case .year:
+      let pair = HomeBoundSanitize.applyMinChange(yearMin, yearMax, nextMin)
+      yearMin = pair.min
+      yearMax = pair.max
+    }
+  }
+
+  mutating func applyMax(_ zone: HomeMeasureZone, nextMax: String) {
+    switch zone {
+    case .price:
+      let pair = HomeBoundSanitize.applyMaxChange(priceMin, priceMax, nextMax)
+      priceMin = pair.min
+      priceMax = pair.max
+    case .acres:
+      let pair = HomeBoundSanitize.applyMaxChange(acresMin, acresMax, nextMax)
+      acresMin = pair.min
+      acresMax = pair.max
+    case .sqft:
+      let pair = HomeBoundSanitize.applyMaxChange(sqftMin, sqftMax, nextMax)
+      sqftMin = pair.min
+      sqftMax = pair.max
+    case .year:
+      let pair = HomeBoundSanitize.applyMaxChange(yearMin, yearMax, nextMax)
+      yearMin = pair.min
+      yearMax = pair.max
+    }
+  }
+
+  func boundValue(_ zone: HomeMeasureZone, max: Bool) -> String {
+    switch zone {
+    case .price: return max ? priceMax : priceMin
+    case .acres: return max ? acresMax : acresMin
+    case .sqft: return max ? sqftMax : sqftMin
+    case .year: return max ? yearMax : yearMin
+    }
+  }
+}
+
+enum HomeBoundSanitize {
+  static func parseBound(_ raw: String) -> Double? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { return nil }
+    let cleaned = trimmed
+      .replacingOccurrences(of: "$", with: "")
+      .replacingOccurrences(of: ",", with: "")
+      .replacingOccurrences(of: " ", with: "")
+    return Double(cleaned)
+  }
+
+  static func sanitizePair(_ min: String, _ max: String) -> (min: String, max: String) {
+    let a = parseBound(min)
+    let b = parseBound(max)
+    if let a, let b, a > b { return (min, "") }
+    return (min, max)
+  }
+
+  /// Raising min above max clears max (web `applyMinChange`).
+  static func applyMinChange(_ min: String, _ max: String, _ nextMin: String) -> (min: String, max: String) {
+    let a = parseBound(nextMin)
+    let b = parseBound(max)
+    if let a, let b, a > b { return (nextMin, "") }
+    return (nextMin, max)
+  }
+
+  /// Lowering max below min clears min (web `applyMaxChange`).
+  static func applyMaxChange(_ min: String, _ max: String, _ nextMax: String) -> (min: String, max: String) {
+    let a = parseBound(min)
+    let b = parseBound(nextMax)
+    if let a, let b, a > b { return ("", nextMax) }
+    return (min, nextMax)
+  }
+
+  /// Max roller steps: keep Any + values ≥ min (web `constrainMaxSteps`).
+  static func constrainMaxSteps(_ steps: [RollerStep], min: String) -> [RollerStep] {
+    guard let floor = parseBound(min) else { return steps }
+    return steps.filter { step in
+      if step.value.isEmpty { return true }
+      guard let n = parseBound(step.value) else { return false }
+      return n >= floor
+    }
+  }
+
+  /// Min roller steps: keep Any + values ≤ max (web `constrainMinSteps`).
+  static func constrainMinSteps(_ steps: [RollerStep], max: String) -> [RollerStep] {
+    guard let ceil = parseBound(max) else { return steps }
+    return steps.filter { step in
+      if step.value.isEmpty { return true }
+      guard let n = parseBound(step.value) else { return false }
+      return n <= ceil
+    }
   }
 }
 

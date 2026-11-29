@@ -118,15 +118,15 @@ struct HomeSearchHub: View {
   // MARK: - Advanced (Filters in-card)
 
   private var advancedMode: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
+    VStack(alignment: .leading, spacing: 8) {
+      // Web `.story-home-mobile-actions`: equal 3-col Back | Clear | Apply
+      HStack(spacing: 8) {
         chromeTextButton("Back", emphasis: 0.7, action: cancelAdvanced)
-          .frame(minWidth: 44, minHeight: 40, alignment: .leading)
-        Spacer()
+          .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         chromeTextButton("Clear", emphasis: 0.6, action: clearDraft)
-          .frame(minWidth: 44, minHeight: 40)
-        Spacer()
-        primaryButton(title: "Apply", count: draft.activeCount, action: applyAdvanced)
+          .frame(maxWidth: .infinity, minHeight: 40)
+        applyChromeButton(title: "Apply", count: draft.activeCount, action: applyAdvanced)
+          .frame(maxWidth: .infinity, minHeight: 40)
       }
 
       if !buyMode {
@@ -142,65 +142,72 @@ struct HomeSearchHub: View {
       }
 
       measureEditor
-        .frame(minHeight: 88)
+        .frame(minHeight: 96)
         .padding(8)
         .frame(maxWidth: .infinity)
         .background(StoryHomeColors.env1)
         .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
 
-      chipSection(title: "Beds", options: HomeSearchRollers.bedOptions, value: draft.beds) {
-        draft.beds = $0
-      }
-      chipSection(title: "Baths", options: HomeSearchRollers.bathOptions, value: draft.baths) {
-        draft.baths = $0
-      }
+      // Body scrolls inside the card so Back/Clear/Apply stay visible above dock.
+      ScrollView {
+        VStack(alignment: .leading, spacing: 10) {
+          chipSection(title: "Beds", options: HomeSearchRollers.bedOptions, value: draft.beds) {
+            draft.beds = $0
+          }
+          chipSection(title: "Baths", options: HomeSearchRollers.bathOptions, value: draft.baths) {
+            draft.baths = $0
+          }
 
-      Text("Type")
-        .font(StoryHomeType.monoSection)
-        .foregroundStyle(StoryHomeColors.gold)
-      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
-        ForEach(HomeSearchRollers.typeTiles, id: \.type) { tile in
-          iconTile(
-            label: tile.label,
-            systemImage: tile.systemImage,
-            active: draft.propertyTypes.contains(tile.type),
-            enabled: true
-          ) {
-            if draft.propertyTypes.contains(tile.type) {
-              draft.propertyTypes.remove(tile.type)
-            } else {
-              draft.propertyTypes.insert(tile.type)
+          Text("Type")
+            .font(StoryHomeType.monoSection)
+            .foregroundStyle(StoryHomeColors.gold)
+          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
+            ForEach(HomeSearchRollers.typeTiles, id: \.type) { tile in
+              iconTile(
+                label: tile.label,
+                systemImage: tile.systemImage,
+                active: draft.propertyTypes.contains(tile.type),
+                enabled: true
+              ) {
+                if draft.propertyTypes.contains(tile.type) {
+                  draft.propertyTypes.remove(tile.type)
+                } else {
+                  draft.propertyTypes.insert(tile.type)
+                }
+              }
+            }
+          }
+
+          Text("Features")
+            .font(StoryHomeType.monoSection)
+            .foregroundStyle(StoryHomeColors.gold)
+          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+            ForEach(HomeSearchRollers.featureTiles, id: \.key) { tile in
+              iconTile(
+                label: tile.label,
+                systemImage: tile.systemImage,
+                active: featureActive(tile.key),
+                enabled: tile.ready
+              ) {
+                toggleFeature(tile.key)
+              }
+            }
+          }
+
+          Text("HOA")
+            .font(StoryHomeType.monoSection)
+            .foregroundStyle(StoryHomeColors.gold)
+          HStack(spacing: 6) {
+            ForEach(HomeSearchFilters.HoaChoice.allCases) { choice in
+              chip(choice.label, active: draft.hoa == choice) {
+                draft.hoa = choice
+              }
             }
           }
         }
+        .padding(.bottom, 8)
       }
-
-      Text("Features")
-        .font(StoryHomeType.monoSection)
-        .foregroundStyle(StoryHomeColors.gold)
-      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-        ForEach(HomeSearchRollers.featureTiles, id: \.key) { tile in
-          iconTile(
-            label: tile.label,
-            systemImage: tile.systemImage,
-            active: featureActive(tile.key),
-            enabled: tile.ready
-          ) {
-            toggleFeature(tile.key)
-          }
-        }
-      }
-
-      Text("HOA")
-        .font(StoryHomeType.monoSection)
-        .foregroundStyle(StoryHomeColors.gold)
-      HStack(spacing: 6) {
-        ForEach(HomeSearchFilters.HoaChoice.allCases) { choice in
-          chip(choice.label, active: draft.hoa == choice) {
-            draft.hoa = choice
-          }
-        }
-      }
+      .frame(maxHeight: 280)
     }
   }
 
@@ -228,10 +235,18 @@ struct HomeSearchHub: View {
           }
         } else {
           HStack(spacing: 8) {
-            rollerColumn(title: "MIN", steps: steps(for: activeRange), selection: boundBinding(activeRange, max: false))
-            rollerColumn(title: "MAX", steps: steps(for: activeRange), selection: boundBinding(activeRange, max: true))
+            rollerColumn(
+              title: "MIN",
+              steps: minSteps(for: activeRange),
+              selection: boundBinding(activeRange, max: false)
+            )
+            rollerColumn(
+              title: "MAX",
+              steps: maxSteps(for: activeRange),
+              selection: boundBinding(activeRange, max: true)
+            )
           }
-          .frame(height: 72)
+          .frame(height: 88)
         }
       }
     } else {
@@ -246,17 +261,16 @@ struct HomeSearchHub: View {
 
   private var mapMode: some View {
     VStack(alignment: .leading, spacing: 8) {
-      HStack {
+      HStack(spacing: 8) {
         chromeTextButton("Back", emphasis: 0.7, action: cancelMap)
-          .frame(minWidth: 44, minHeight: 40, alignment: .leading)
-        Spacer()
+          .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         chromeTextButton("Clear", emphasis: 0.6) {
           draftArea = nil
           drawTool = .draw
         }
-        .frame(minWidth: 44, minHeight: 40)
-        Spacer()
-        primaryButton(title: "Apply", count: nil, action: applyMap)
+        .frame(maxWidth: .infinity, minHeight: 40)
+        applyChromeButton(title: "Apply", count: nil, action: applyMap)
+          .frame(maxWidth: .infinity, minHeight: 40)
       }
 
       HStack(spacing: 6) {
@@ -292,14 +306,14 @@ struct HomeSearchHub: View {
   // MARK: - Actions
 
   private func openAdvanced() {
-    draft = filters
+    draft = filters.sanitized()
     activeRange = nil
     exactMode = false
     view = .advanced
   }
 
   private func cancelAdvanced() {
-    draft = filters
+    draft = filters.sanitized()
     activeRange = nil
     view = .search
   }
@@ -309,7 +323,7 @@ struct HomeSearchHub: View {
   }
 
   private func applyAdvanced() {
-    filters = draft
+    filters = draft.sanitized()
     activeRange = nil
     view = .search
   }
@@ -349,7 +363,7 @@ struct HomeSearchHub: View {
 
   // MARK: - Bindings / helpers
 
-  private func steps(for zone: HomeMeasureZone) -> [RollerStep] {
+  private func baseSteps(for zone: HomeMeasureZone) -> [RollerStep] {
     switch zone {
     case .price: return buyMode ? HomeSearchRollers.buyPrice : HomeSearchRollers.rentPrice
     case .acres: return HomeSearchRollers.acres
@@ -358,26 +372,23 @@ struct HomeSearchHub: View {
     }
   }
 
+  /// After min is chosen, max picker’s lowest numeric option is that min (Any stays).
+  private func maxSteps(for zone: HomeMeasureZone) -> [RollerStep] {
+    HomeBoundSanitize.constrainMaxSteps(baseSteps(for: zone), min: draft.boundValue(zone, max: false))
+  }
+
+  private func minSteps(for zone: HomeMeasureZone) -> [RollerStep] {
+    HomeBoundSanitize.constrainMinSteps(baseSteps(for: zone), max: draft.boundValue(zone, max: true))
+  }
+
   private func boundBinding(_ zone: HomeMeasureZone, max: Bool) -> Binding<String> {
     Binding(
-      get: {
-        switch zone {
-        case .price: return max ? draft.priceMax : draft.priceMin
-        case .acres: return max ? draft.acresMax : draft.acresMin
-        case .sqft: return max ? draft.sqftMax : draft.sqftMin
-        case .year: return max ? draft.yearMax : draft.yearMin
-        }
-      },
+      get: { draft.boundValue(zone, max: max) },
       set: { next in
-        switch zone {
-        case .price:
-          if max { draft.priceMax = next } else { draft.priceMin = next }
-        case .acres:
-          if max { draft.acresMax = next } else { draft.acresMin = next }
-        case .sqft:
-          if max { draft.sqftMax = next } else { draft.sqftMin = next }
-        case .year:
-          if max { draft.yearMax = next } else { draft.yearMin = next }
+        if max {
+          draft.applyMax(zone, nextMax: next)
+        } else {
+          draft.applyMin(zone, nextMin: next)
         }
       }
     )
@@ -494,6 +505,30 @@ struct HomeSearchHub: View {
       .frame(maxWidth: .infinity)
       .frame(minHeight: 40)
       .padding(.horizontal, 12)
+      .background(StoryHomeColors.gold)
+      .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+    }
+    .buttonStyle(.plain)
+  }
+
+  /// Compact Apply for Filters/Draw chrome — equal column with Back/Clear (not full-bleed).
+  private func applyChromeButton(title: String, count: Int?, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack(spacing: 4) {
+        Text(title)
+          .font(.system(size: 13, weight: .bold))
+        if let count, count > 0 {
+          Text("\(count)")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(StoryHomeColors.navy.opacity(0.85))
+            .frame(minWidth: 16, minHeight: 16)
+            .background(StoryHomeColors.navy.opacity(0.15))
+            .clipShape(Capsule(style: .continuous))
+        }
+      }
+      .foregroundStyle(StoryHomeColors.navy)
+      .frame(maxWidth: .infinity)
+      .frame(minHeight: 40)
       .background(StoryHomeColors.gold)
       .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
     }
@@ -617,11 +652,19 @@ struct HomeSearchHub: View {
   }
 
   private func rollerColumn(title: String, steps: [RollerStep], selection: Binding<String>) -> some View {
-    VStack(spacing: 2) {
+    let safeSelection = Binding<String>(
+      get: {
+        let current = selection.wrappedValue
+        if steps.contains(where: { $0.value == current }) { return current }
+        return ""
+      },
+      set: { selection.wrappedValue = $0 }
+    )
+    return VStack(spacing: 2) {
       Text(title)
         .font(.system(size: 9, weight: .bold))
         .foregroundStyle(StoryHomeColors.muted)
-      Picker(title, selection: selection) {
+      Picker(title, selection: safeSelection) {
         ForEach(steps) { step in
           Text(step.label).tag(step.value)
         }
@@ -629,6 +672,7 @@ struct HomeSearchHub: View {
       .pickerStyle(.wheel)
       .frame(maxWidth: .infinity)
       .clipped()
+      .compositingGroup()
     }
   }
 

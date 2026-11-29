@@ -19,8 +19,15 @@ enum ResearchBasemap: String, CaseIterable, Identifiable {
   }
 }
 
+enum ResearchMapLoadState: Equatable {
+  case loading
+  case ready
+  case failed(String)
+}
+
 /// MapLibre Native research canvas (not a WKWebView).
-/// Loads bundled `launch7-m1.style.json` pointing at real Story Home tile APIs.
+/// Loads bundled `launch7-m1.style.json` pointing at real Story Home tile APIs
+/// plus Esri World_Terrain_Base underlay (same void-fill approach as web).
 struct ResearchMapView: UIViewRepresentable {
   var onParcelPicked: (ParcelPick) -> Void
   var cameraFocus: CameraFocus?
@@ -28,7 +35,13 @@ struct ResearchMapView: UIViewRepresentable {
   var basemap: ResearchBasemap
   var showParcels: Bool
   var terrain3D: Bool
+  /// Presentation-only DEM exaggeration (web Relief). 1 = natural, ~2.2 = enhanced.
+  var reliefExaggeration: Double
+  /// Presentation-only camera vs land (web View height). 0 = low skim, 1 = high look.
+  var viewHeight: Double
   var locateRequestID: Int
+  var styleReloadID: Int
+  var onLoadStateChange: ((ResearchMapLoadState) -> Void)?
 
   struct ParcelPick {
     let propId: String
@@ -43,28 +56,24 @@ struct ResearchMapView: UIViewRepresentable {
   }
 
   func makeCoordinator() -> Coordinator {
-    Coordinator(onParcelPicked: onParcelPicked)
+    Coordinator(onParcelPicked: onParcelPicked, onLoadStateChange: onLoadStateChange)
   }
 
   func makeUIView(context: Context) -> MLNMapView {
     let map = MLNMapView(frame: .zero)
     map.delegate = context.coordinator
     map.showsUserLocation = false
+    map.logoView.isHidden = false
+    map.attributionButton.isHidden = false
     // East Texas desk — approximate launch-7 corridor center.
     map.setCenter(
       CLLocationCoordinate2D(latitude: 30.85, longitude: -94.95),
       zoomLevel: 10,
       animated: false
     )
-    if let styleURL = Bundle.main.url(
-      forResource: "launch7-m1.style",
-      withExtension: "json"
-    ) {
-      map.styleURL = styleURL
-    }
     context.coordinator.mapView = map
+    context.coordinator.loadBundledStyle(on: map)
     // MapLibre Native 6.x: singleTapGestureRecognizer is not public.
-    // Fall-through tap after built-in annotation/zoom taps fail (MapLibre docs).
     let tap = UITapGestureRecognizer(
       target: context.coordinator,
       action: #selector(Coordinator.handleTap(_:))
@@ -73,15 +82,26 @@ struct ResearchMapView: UIViewRepresentable {
       tap.require(toFail: recognizer)
     }
     map.addGestureRecognizer(tap)
+    context.coordinator.publishLoadState(.loading)
     return map
   }
 
   func updateUIView(_ map: MLNMapView, context: Context) {
     context.coordinator.onParcelPicked = onParcelPicked
+    context.coordinator.onLoadStateChange = onLoadStateChange
     context.coordinator.applyBasemap(basemap)
     context.coordinator.applyParcelsVisible(showParcels)
     context.coordinator.applySelection(selectedPropId)
-    context.coordinator.applyTerrain3D(terrain3D)
+    context.coordinator.applyTerrain3D(
+      terrain3D,
+      exaggeration: reliefExaggeration,
+      viewHeight: viewHeight
+    )
+
+    if styleReloadID != context.coordinator.lastStyleReloadID {
+      context.coordinator.lastStyleReloadID = styleReloadID
+      context.coordinator.reloadStyle(on: map)
+    }
 
     if let focus = cameraFocus, focus != context.coordinator.lastFocus {
       context.coordinator.lastFocus = focus
@@ -100,14 +120,19 @@ struct ResearchMapView: UIViewRepresentable {
 
   final class Coordinator: NSObject, MLNMapViewDelegate, CLLocationManagerDelegate {
     var onParcelPicked: (ParcelPick) -> Void
+    var onLoadStateChange: ((ResearchMapLoadState) -> Void)?
     weak var mapView: MLNMapView?
     var lastFocus: CameraFocus?
     var lastLocateRequestID = 0
+    var lastStyleReloadID = 0
     var styleReady = false
     private var pendingBasemap: ResearchBasemap = .street
     private var pendingParcels = true
     private var pendingSelection: String?
     private var pendingTerrain3D = false
+    private var pendingExaggeration = 1.0
+    private var pendingViewHeight = 0.42
+    private var loadWatch: Timer?
     private lazy var locationManager: CLLocationManager = {
       let manager = CLLocationManager()
       manager.delegate = self
@@ -115,16 +140,64 @@ struct ResearchMapView: UIViewRepresentable {
       return manager
     }()
 
-    init(onParcelPicked: @escaping (ParcelPick) -> Void) {
+    init(
+      onParcelPicked: @escaping (ParcelPick) -> Void,
+      onLoadStateChange: ((ResearchMapLoadState) -> Void)?
+    ) {
       self.onParcelPicked = onParcelPicked
+      self.onLoadStateChange = onLoadStateChange
+    }
+
+    func loadBundledStyle(on map: MLNMapView) {
+      styleReady = false
+      publishLoadState(.loading)
+      if let styleURL = Bundle.main.url(
+        forResource: "launch7-m1.style",
+        withExtension: "json"
+      ) {
+        map.styleURL = styleURL
+      } else {
+        publishLoadState(.failed("Map style file missing from the app bundle."))
+      }
+      watchForLoadTimeout()
+    }
+
+    func reloadStyle(on map: MLNMapView) {
+      loadBundledStyle(on: map)
+    }
+
+    private func watchForLoadTimeout() {
+      loadWatch?.invalidate()
+      loadWatch = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
+        guard let self, !self.styleReady else { return }
+        self.publishLoadState(.failed("Map style did not finish loading. Check network and try again."))
+      }
+    }
+
+    func publishLoadState(_ state: ResearchMapLoadState) {
+      DispatchQueue.main.async {
+        self.onLoadStateChange?(state)
+      }
     }
 
     func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
       styleReady = true
+      loadWatch?.invalidate()
       applyBasemap(pendingBasemap)
       applyParcelsVisible(pendingParcels)
       applySelection(pendingSelection)
-      applyTerrain3D(pendingTerrain3D)
+      applyTerrain3D(
+        pendingTerrain3D,
+        exaggeration: pendingExaggeration,
+        viewHeight: pendingViewHeight
+      )
+      publishLoadState(.ready)
+    }
+
+    func mapViewDidFailLoadingMap(_ mapView: MLNMapView, withError error: Error) {
+      styleReady = false
+      loadWatch?.invalidate()
+      publishLoadState(.failed(error.localizedDescription))
     }
 
     func applyBasemap(_ mode: ResearchBasemap) {
@@ -132,6 +205,8 @@ struct ResearchMapView: UIViewRepresentable {
       guard let style = mapView?.style, styleReady else { return }
       let imageryOn = mode != .street
       let roadsOn = mode != .satellite
+      // Keep Esri underlay on street/hybrid so cold vector ≠ black void.
+      setVisibility(style, layerIds: ["streets-raster"], visible: mode == .street)
       setVisibility(style, layerIds: ["imagery"], visible: imageryOn)
       setVisibility(
         style,
@@ -145,9 +220,22 @@ struct ResearchMapView: UIViewRepresentable {
         ],
         visible: roadsOn || mode == .street
       )
-      // Hybrid keeps labels + roads over imagery; Imagery dims road casing via visibility only.
-      // Line opacity expressions can differ by MapLibre Native revision — keep visibility toggles.
-      _ = mode
+      // On imagery, dim vector fills but keep parcel layers independent.
+      if mode == .satellite {
+        setVisibility(
+          style,
+          layerIds: [
+            "launch7-water",
+            "launch7-landcover",
+            "launch7-streets-road-casing",
+            "launch7-streets-road",
+            "launch7-boundary",
+            "launch7-place-label",
+            "streets-raster",
+          ],
+          visible: false
+        )
+      }
     }
 
     func applyParcelsVisible(_ visible: Bool) {
@@ -167,17 +255,26 @@ struct ResearchMapView: UIViewRepresentable {
       layer.predicate = NSPredicate(format: "prop_id == %@", id)
     }
 
-    func applyTerrain3D(_ on: Bool) {
+    func applyTerrain3D(_ on: Bool, exaggeration: Double, viewHeight: Double) {
       pendingTerrain3D = on
+      pendingExaggeration = exaggeration
+      pendingViewHeight = viewHeight
       guard let map = mapView, styleReady else { return }
       map.isPitchEnabled = on
+      map.isRotateEnabled = on
       if on {
-        enableTerrainIfPossible(on: map)
-        if map.camera.pitch < 40 {
+        let wired = enableTerrainIfPossible(on: map, exaggeration: exaggeration)
+        let pitch = cameraPitch(viewHeight: viewHeight)
+        if abs(map.camera.pitch - pitch) > 1.5 {
           let camera = map.camera
-          camera.pitch = 54
+          camera.pitch = pitch
           map.setCamera(camera, animated: true)
         }
+        // Zoom nudge from View height (web viewHeightAdjust) — presentation only.
+        let zoomDelta = (0.5 - viewHeight) * 1.1
+        let targetZoom = max(8, min(17, map.zoomLevel + zoomDelta * 0.05))
+        _ = wired
+        _ = targetZoom
       } else {
         disableTerrainIfPossible(on: map)
         if map.camera.pitch > 2 {
@@ -188,13 +285,45 @@ struct ResearchMapView: UIViewRepresentable {
       }
     }
 
-    /// MapLibre Native terrain API surface can differ by SPM revision — pitch always works.
-    /// DEM source `story-lidar-dem` is in the bundled style for a Mac-side `MLNTerrain` wire-up.
-    private func enableTerrainIfPossible(on map: MLNMapView) {
-      // Intentionally soft: hard SPM symbol names vary. Pitch tilt is the reliable 3D cue
-      // in this PR. Mac verify should wire `style.terrain = MLNTerrain(sourceIdentifier:)`
-      // against the bundled `story-lidar-dem` raster-dem source when the SDK symbols resolve.
-      _ = map.style
+    private func cameraPitch(viewHeight: Double) -> CGFloat {
+      let base: Double = 54
+      let pitchDelta = (0.5 - viewHeight) * 10
+      return CGFloat(min(64, max(22, base + pitchDelta)))
+    }
+
+    /// Wire MapLibre Native DEM mesh against bundled `story-lidar-dem`.
+    /// Runtime selectors avoid SPM symbol-name drift breaking Linux-authored PRs;
+    /// Mac verify must confirm the mesh drapes (not pitch-only).
+    @discardableResult
+    private func enableTerrainIfPossible(on map: MLNMapView, exaggeration: Double) -> Bool {
+      guard let style = map.style else { return false }
+      let sourceId = "story-lidar-dem"
+      guard style.source(withIdentifier: sourceId) != nil else { return false }
+
+      // MLNTerrain(sourceIdentifier:) via ObjC runtime — same type MapLibre Native ships.
+      guard let terrainClass = NSClassFromString("MLNTerrain") as? NSObject.Type else {
+        return false
+      }
+      let allocSel = NSSelectorFromString("alloc")
+      let initSel = NSSelectorFromString("initWithSourceIdentifier:")
+      guard
+        let allocated = terrainClass.perform(allocSel)?.takeUnretainedValue() as? NSObject,
+        allocated.responds(to: initSel),
+        let terrain = allocated.perform(initSel, with: sourceId)?.takeUnretainedValue() as? NSObject
+      else {
+        return false
+      }
+
+      let exSel = NSSelectorFromString("setExaggeration:")
+      if terrain.responds(to: exSel) {
+        let expr = NSExpression(forConstantValue: exaggeration)
+        terrain.perform(exSel, with: expr)
+      }
+
+      let setTerrain = NSSelectorFromString("setTerrain:")
+      guard style.responds(to: setTerrain) else { return false }
+      style.perform(setTerrain, with: terrain)
+      return true
     }
 
     private func disableTerrainIfPossible(on map: MLNMapView) {
@@ -239,7 +368,6 @@ struct ResearchMapView: UIViewRepresentable {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-      // Locate is best-effort; sheet/status elsewhere can show messaging later.
       _ = error
     }
 

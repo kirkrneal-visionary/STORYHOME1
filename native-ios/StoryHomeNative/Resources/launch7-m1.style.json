@@ -1,8 +1,18 @@
 {
   "version": 8,
   "name": "Story Home Launch7 Research",
-  "glyphs": "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
+  "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+  "sprite": "https://tiles.openfreemap.org/sprites/ofm_f384/ofm",
   "sources": {
+    "streets-raster": {
+      "type": "raster",
+      "tiles": [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Terrain_Base/MapServer/tile/{z}/{y}/{x}"
+      ],
+      "tileSize": 256,
+      "maxzoom": 9,
+      "attribution": "Terrain © Esri · Story Home underlay"
+    },
     "launch7-streets": {
       "type": "vector",
       "tiles": [
@@ -10,7 +20,7 @@
       ],
       "minzoom": 0,
       "maxzoom": 14,
-      "attribution": "© Story Home · OpenStreetMap"
+      "attribution": "© OpenMapTiles © OpenStreetMap · Story Home launch-7 cache"
     },
     "launch7-imagery": {
       "type": "raster",
@@ -43,7 +53,16 @@
     {
       "id": "background",
       "type": "background",
-      "paint": { "background-color": "#0b0d11" }
+      "paint": { "background-color": "#f8f4f0" }
+    },
+    {
+      "id": "streets-raster",
+      "type": "raster",
+      "source": "streets-raster",
+      "paint": {
+        "raster-opacity": 1,
+        "raster-fade-duration": 0
+      }
     },
     {
       "id": "imagery",
@@ -63,7 +82,7 @@
       "source": "launch7-streets",
       "source-layer": "water",
       "paint": {
-        "fill-color": "#1a2433",
+        "fill-color": "#a0c8f0",
         "fill-opacity": 0.85
       }
     },
@@ -73,8 +92,16 @@
       "source": "launch7-streets",
       "source-layer": "landcover",
       "paint": {
-        "fill-color": "#121820",
-        "fill-opacity": 0.35
+        "fill-color": [
+          "match",
+          ["get", "class"],
+          "wood", "#c6ddb3",
+          "grass", "#d8e8c8",
+          "farmland", "#ead8b0",
+          "sand", "#f0e6c8",
+          "#e8e4d8"
+        ],
+        "fill-opacity": 0.45
       }
     },
     {
@@ -83,15 +110,15 @@
       "source": "launch7-streets",
       "source-layer": "transportation",
       "paint": {
-        "line-color": "#0b0d11",
+        "line-color": "#e0d8c8",
         "line-width": [
           "interpolate",
           ["linear"],
           ["zoom"],
-          8, 1.2,
-          14, 5.5
+          8, 1.4,
+          14, 6
         ],
-        "line-opacity": 0.55
+        "line-opacity": 0.9
       }
     },
     {
@@ -100,15 +127,15 @@
       "source": "launch7-streets",
       "source-layer": "transportation",
       "paint": {
-        "line-color": "#d7dde8",
+        "line-color": "#ffffff",
         "line-width": [
           "interpolate",
           ["linear"],
           ["zoom"],
-          8, 0.6,
-          14, 2.4
+          8, 0.7,
+          14, 2.6
         ],
-        "line-opacity": 0.85
+        "line-opacity": 0.95
       }
     },
     {
@@ -117,9 +144,9 @@
       "source": "launch7-streets",
       "source-layer": "boundary",
       "paint": {
-        "line-color": "#f5b71e",
+        "line-color": "#8a7a5a",
         "line-width": 1.1,
-        "line-opacity": 0.45
+        "line-opacity": 0.55
       }
     },
     {
@@ -136,14 +163,14 @@
           8, 11,
           14, 15
         ],
-        "text-font": ["Open Sans Regular", "Arial Unicode MS Regular"],
+        "text-font": ["Noto Sans Regular"],
         "text-max-width": 8,
         "visibility": "visible"
       },
       "paint": {
-        "text-color": "#f7f4ec",
-        "text-halo-color": "#0b0d11",
-        "text-halo-width": 1.2
+        "text-color": "#17335e",
+        "text-halo-color": "#f8f4f0",
+        "text-halo-width": 1.4
       }
     },
     {

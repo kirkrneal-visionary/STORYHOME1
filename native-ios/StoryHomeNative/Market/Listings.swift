@@ -449,8 +449,15 @@ struct MarketplaceView: View {
         searchBar
         if catalog.loading && catalog.listings.isEmpty {
           Spacer()
-          ProgressView().tint(StoryHomeColors.gold)
+          VStack(spacing: 10) {
+            ProgressView().tint(StoryHomeColors.gold)
+            Text("Loading listings…")
+              .font(StoryHomeType.meta)
+              .foregroundStyle(StoryHomeColors.muted)
+          }
           Spacer()
+        } else if let error = catalog.error, catalog.listings.isEmpty {
+          listingFailure(error)
         } else if results.isEmpty {
           emptyState
         } else {
@@ -490,7 +497,8 @@ struct MarketplaceView: View {
   private func applyHandoff() {
     guard nav.marketHandoffNonce != appliedNonce else { return }
     appliedNonce = nav.marketHandoffNonce
-    search = ListingSearch(from: nav.marketFilters, query: nav.marketQuery, area: nav.marketArea)
+    let clean = nav.marketFilters.sanitized()
+    search = ListingSearch(from: clean, query: nav.marketQuery, area: nav.marketArea)
   }
 
   private var searchBar: some View {
@@ -538,16 +546,42 @@ struct MarketplaceView: View {
       Text(
         catalog.listings.isEmpty
           ? "East Texas listings will appear here as agents publish them."
-          : "Clear filters or try another city."
+          : "Clear filters or try another city. Price/Acres/Sq Ft/Year ranges stay max ≥ min."
       )
       .font(StoryHomeType.meta)
       .foregroundStyle(StoryHomeColors.muted)
       .multilineTextAlignment(.center)
-      if let error = catalog.error {
-        Text(error)
-          .font(StoryHomeType.caption)
-          .foregroundStyle(StoryHomeColors.gold)
+      if !catalog.listings.isEmpty, search.activeFilterCount > 0 || !search.query.isEmpty || search.area != nil {
+        Button("Clear search filters") {
+          search = ListingSearch()
+        }
+        .font(StoryHomeType.control)
+        .fontWeight(.semibold)
+        .foregroundStyle(StoryHomeColors.gold)
+        .frame(minHeight: 40)
       }
+      Spacer()
+    }
+    .padding(.horizontal, 28)
+  }
+
+  private func listingFailure(_ error: String) -> some View {
+    VStack(spacing: 10) {
+      Spacer()
+      Text("Couldn’t load listings")
+        .font(StoryHomeType.cardTitle)
+        .foregroundStyle(StoryHomeColors.paper)
+      Text(error)
+        .font(StoryHomeType.meta)
+        .foregroundStyle(StoryHomeColors.gold)
+        .multilineTextAlignment(.center)
+      Button("Try again") {
+        Task { await catalog.reload(client: auth.supabaseClient) }
+      }
+      .font(StoryHomeType.control)
+      .fontWeight(.semibold)
+      .foregroundStyle(StoryHomeColors.gold)
+      .frame(minHeight: 40)
       Spacer()
     }
     .padding(.horizontal, 28)

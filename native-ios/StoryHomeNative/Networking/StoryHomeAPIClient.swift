@@ -194,6 +194,47 @@ actor StoryHomeAPIClient {
     )
   }
 
+  /// CAD property search — same `GET /api/shi/search` as web `shiSearch`.
+  func searchProperties(
+    accessToken: String,
+    query: String,
+    limit: Int = 20
+  ) async throws -> PropertySearchPayload {
+    try await getFlexible(
+      queryURL("api/shi/search", [
+        .init(name: "q", value: query),
+        .init(name: "limit", value: String(limit)),
+      ]),
+      accessToken: accessToken
+    )
+  }
+
+  /// Parcel multifamily read — includes ACS tract housing/population (launch-7 counties).
+  func getMultifamilyParcel(
+    accessToken: String,
+    propId: String,
+    source: String,
+    countyFips: String,
+    lat: Double,
+    lng: Double,
+    acres: Double?
+  ) async throws -> MultifamilyParcelPayload {
+    var items = [
+      URLQueryItem(name: "propId", value: propId),
+      URLQueryItem(name: "source", value: source),
+      URLQueryItem(name: "countyFips", value: countyFips),
+      URLQueryItem(name: "lat", value: String(lat)),
+      URLQueryItem(name: "lng", value: String(lng)),
+    ]
+    if let acres {
+      items.append(.init(name: "acres", value: String(acres)))
+    }
+    return try await getFlexible(
+      queryURL("api/shi/multifamily/parcel", items),
+      accessToken: accessToken
+    )
+  }
+
   // MARK: - HTTP
 
   private func queryURL(_ path: String, _ items: [URLQueryItem]) -> URL {
@@ -703,4 +744,87 @@ struct FrontageRoadDTO: Decodable {
 
 struct ParcelHonestyDTO: Decodable {
   let note: String?
+}
+
+struct PropertySearchPayload: Decodable {
+  let results: [PropertySearchHitDTO]
+  let indexNote: String?
+  let error: String?
+}
+
+struct PropertySearchHitDTO: Decodable, Identifiable {
+  var id: String { "\(source ?? "")|\(propId)" }
+  let propId: String
+  let source: String?
+  let ownerName: String?
+  let situsAddress: String?
+  let situsCity: String?
+  let countyName: String?
+  let countyFips: String?
+  let acres: Double?
+  let centroidLat: Double?
+  let centroidLng: Double?
+
+  enum CodingKeys: String, CodingKey {
+    case propId, prop_id, source
+    case ownerName, owner_name
+    case situsAddress, situs_address
+    case situsCity, situs_city
+    case countyName, county_name
+    case countyFips, county_fips
+    case acres, legalAcreage, legal_acreage
+    case centroidLat, centroid_lat
+    case centroidLng, centroid_lng
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    propId = try c.decodeIfPresent(String.self, forKey: .propId)
+      ?? c.decodeIfPresent(String.self, forKey: .prop_id)
+      ?? ""
+    source = try c.decodeIfPresent(String.self, forKey: .source)
+    ownerName = try c.decodeIfPresent(String.self, forKey: .ownerName)
+      ?? c.decodeIfPresent(String.self, forKey: .owner_name)
+    situsAddress = try c.decodeIfPresent(String.self, forKey: .situsAddress)
+      ?? c.decodeIfPresent(String.self, forKey: .situs_address)
+    situsCity = try c.decodeIfPresent(String.self, forKey: .situsCity)
+      ?? c.decodeIfPresent(String.self, forKey: .situs_city)
+    countyName = try c.decodeIfPresent(String.self, forKey: .countyName)
+      ?? c.decodeIfPresent(String.self, forKey: .county_name)
+    countyFips = try c.decodeIfPresent(String.self, forKey: .countyFips)
+      ?? c.decodeIfPresent(String.self, forKey: .county_fips)
+    acres = try c.decodeIfPresent(Double.self, forKey: .acres)
+      ?? c.decodeIfPresent(Double.self, forKey: .legalAcreage)
+      ?? c.decodeIfPresent(Double.self, forKey: .legal_acreage)
+    centroidLat = try c.decodeIfPresent(Double.self, forKey: .centroidLat)
+      ?? c.decodeIfPresent(Double.self, forKey: .centroid_lat)
+    centroidLng = try c.decodeIfPresent(Double.self, forKey: .centroidLng)
+      ?? c.decodeIfPresent(Double.self, forKey: .centroid_lng)
+  }
+}
+
+struct MultifamilyParcelPayload: Decodable {
+  let read: MultifamilyReadDTO?
+  let error: String?
+}
+
+struct MultifamilyReadDTO: Decodable {
+  let housing: HousingFactDTO?
+  let honesty: String?
+}
+
+struct HousingFactDTO: Decodable {
+  let population: Double?
+  let households: Double?
+  let renterShare: Double?
+  let vacancyRate: Double?
+  let medianHouseholdIncome: Double?
+  let geographyLabel: String?
+  let vintageLabel: String?
+  let honesty: String?
+  let headline: String?
+  let detail: String?
+  let userReveal: Bool?
+  let source: String?
+  let version: String?
 }

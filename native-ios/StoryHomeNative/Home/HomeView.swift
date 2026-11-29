@@ -80,9 +80,11 @@ struct HomeView: View {
       rentNote = true
       return
     }
+    let clean = filters.sanitized()
+    filters = clean
     nav.openMarketplace(
       query: query.trimmingCharacters(in: .whitespacesAndNewlines),
-      filters: filters,
+      filters: clean,
       area: searchArea
     )
   }
@@ -150,6 +152,27 @@ struct HomeView: View {
 
       if catalog.loading && catalog.listings.isEmpty {
         ProgressView().tint(StoryHomeColors.gold).padding(.leading, 16)
+      } else if let error = catalog.error, catalog.listings.isEmpty {
+        VStack(spacing: 8) {
+          Text("Couldn’t load listings")
+            .font(StoryHomeType.cardTitle)
+            .foregroundStyle(StoryHomeColors.paper)
+          Text(error)
+            .font(StoryHomeType.meta)
+            .foregroundStyle(StoryHomeColors.gold)
+            .multilineTextAlignment(.center)
+          Button("Try again") {
+            Task { await catalog.reload(client: auth.supabaseClient) }
+          }
+          .font(StoryHomeType.control)
+          .fontWeight(.semibold)
+          .foregroundStyle(StoryHomeColors.gold)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .padding(.horizontal, 16)
+        .background(StoryHomeColors.env1)
+        .padding(.horizontal, 16)
       } else if catalog.featured().isEmpty {
         VStack(spacing: 8) {
           Text("No homes listed yet")

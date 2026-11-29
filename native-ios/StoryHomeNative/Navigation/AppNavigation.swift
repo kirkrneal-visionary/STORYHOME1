@@ -13,6 +13,8 @@ final class AppNavigation {
   var marketArea: HomeSearchArea?
   var marketHandoffNonce: Int = 0
   var drawerProgress: CGFloat = 0
+  /// Bumped before leaving Research (drawer Home / dock / Back) so the desk sheet dismisses first.
+  var researchChromeEpoch: Int = 0
 
   var isPro: Bool = false
 
@@ -22,13 +24,21 @@ final class AppNavigation {
     return true
   }
 
-  func openHome() { tab = .home }
+  func dismissResearchChrome() {
+    researchChromeEpoch += 1
+  }
+
+  func openHome() {
+    dismissResearchChrome()
+    tab = .home
+  }
 
   func openMarketplace(
     query: String = "",
     filters: HomeSearchFilters = .default,
     area: HomeSearchArea? = nil
   ) {
+    dismissResearchChrome()
     marketQuery = query
     marketFilters = filters
     marketArea = area
@@ -36,15 +46,30 @@ final class AppNavigation {
     tab = .marketplace
   }
 
-  func openSuites() { tab = .suites }
+  func openSuites() {
+    dismissResearchChrome()
+    tab = .suites
+  }
 
-  func openMyHome() { tab = .myHome }
+  func openMyHome() {
+    dismissResearchChrome()
+    tab = .myHome
+  }
 
-  func openPro() { tab = .pro }
+  func openPro() {
+    dismissResearchChrome()
+    tab = .pro
+  }
 
-  func openProfile() { tab = .profile }
+  func openProfile() {
+    dismissResearchChrome()
+    tab = .profile
+  }
 
   func openArchie(_ module: ArchieModule = .research) {
+    if module != .research {
+      dismissResearchChrome()
+    }
     archieModule = module
     tab = .archie
   }
