@@ -170,7 +170,7 @@ struct ResearchMapView: UIViewRepresentable {
     func applyTerrain3D(_ on: Bool) {
       pendingTerrain3D = on
       guard let map = mapView, styleReady else { return }
-      map.pitchEnabled = on
+      map.isPitchEnabled = on
       if on {
         enableTerrainIfPossible(on: map)
         if map.camera.pitch < 40 {
