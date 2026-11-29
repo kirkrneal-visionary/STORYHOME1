@@ -41,7 +41,8 @@ final class AuthSessionStore {
   func bootstrap() async {
     defer { isBootstrapping = false }
     guard let client else {
-      lastError = "Copy Config/Secrets.example.xcconfig → Config/Secrets.xcconfig and fill values."
+      lastError = AppConfig.configurationProblem
+        ?? "Supabase is not set up. In Xcode, open Info.plist and set SUPABASE_URL, SUPABASE_ANON_KEY, and API_BASE_URL."
       return
     }
     do {
@@ -55,7 +56,8 @@ final class AuthSessionStore {
   func signIn(email: String, password: String) async {
     lastError = nil
     guard let client else {
-      lastError = "Supabase is not configured on this build."
+      lastError = AppConfig.configurationProblem
+        ?? "Supabase is not set up. In Xcode, open Info.plist and set SUPABASE_URL, SUPABASE_ANON_KEY, and API_BASE_URL."
       return
     }
     do {

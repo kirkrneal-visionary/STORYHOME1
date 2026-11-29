@@ -18,7 +18,8 @@ configs:
   Debug: debug
   Release: release
 configFiles:
-  # Checked-in base; optional Config/Secrets.xcconfig is #include?'d from the example.
+  # Checked-in base only so Config is not red. Prefer editing Info.plist (or Secrets.plist).
+  # Optional Config/Secrets.xcconfig is #include?'d from the example — advanced; https:// breaks in xcconfig.
   Debug: Config/Secrets.example.xcconfig
   Release: Config/Secrets.example.xcconfig
 packages:
@@ -44,9 +45,7 @@ targets:
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: false
-        API_BASE_URL: $(API_BASE_URL)
-        SUPABASE_URL: $(SUPABASE_URL)
-        SUPABASE_ANON_KEY: $(SUPABASE_ANON_KEY)
+        # Supabase / API URLs live as Info.plist strings (edit in Xcode). Do not re-bind via INFOPLIST_KEY_* here.
     dependencies:
       - package: Supabase
         product: Supabase

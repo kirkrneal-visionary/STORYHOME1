@@ -26,12 +26,13 @@
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Story Home uses your location to center the map where you are, only when you ask it to.</string>
+	<!-- Preferred Mac setup: edit these three strings in Xcode (Info.plist). Real https:// URLs are fine here — do not use Secrets.xcconfig unless you want to. -->
 	<key>API_BASE_URL</key>
-	<string>$(API_BASE_URL)</string>
+	<string>https://www.storyhome.app</string>
 	<key>SUPABASE_URL</key>
-	<string>$(SUPABASE_URL)</string>
+	<string>https://YOUR_PROJECT.supabase.co</string>
 	<key>SUPABASE_ANON_KEY</key>
-	<string>$(SUPABASE_ANON_KEY)</string>
+	<string>YOUR_ANON_KEY</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

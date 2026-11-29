@@ -1,5 +1,10 @@
-# Machine-local secrets — copy from Secrets.example.xcconfig. Never commit.
+# Machine-local secrets — never commit filled copies.
+# Prefer editing Info.plist in Xcode. Optional overrides below.
 Config/Secrets.xcconfig
+Config/Secrets.plist
+Config/Config.plist
+StoryHomeNative/Secrets.plist
+StoryHomeNative/Config.plist
 
 # Xcode / SPM local state (project itself is checked in)
 DerivedData/
