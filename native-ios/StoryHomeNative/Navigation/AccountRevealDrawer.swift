@@ -1,69 +1,146 @@
 import SwiftUI
 
 /// Unified left reveal — profile, Home, role-gated destinations, settings/support.
-/// Does not invent features; mirrors the web account reveal destinations at a high level.
+/// Mirrors web `AccountRevealMenu` chrome; does not invent product features.
 struct AccountRevealDrawer: View {
   @Environment(AuthSessionStore.self) private var auth
+  let activeTab: PrimaryTab
   let onClose: () -> Void
   let onSelectHome: () -> Void
+  let onSelectArchie: () -> Void
+  let onSelectProfile: () -> Void
   let onSignOut: () -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      VStack(alignment: .leading, spacing: 6) {
-        HStack(spacing: 0) {
-          Text(StoryHomeBrand.wordmarkStory)
-            .foregroundStyle(StoryHomeColors.paper)
-          Text(StoryHomeBrand.wordmarkHome)
-            .foregroundStyle(StoryHomeColors.gold)
-        }
-        .font(.title3.weight(.bold))
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          identityHeader
+            .padding(.top, 12)
+            .padding(.bottom, 20)
 
-        Text(auth.email ?? "Account")
-          .font(.footnote)
-          .foregroundStyle(StoryHomeColors.paper.opacity(0.65))
-          .lineLimit(1)
+          VStack(spacing: 2) {
+            drawerRow(
+              "Home",
+              systemImage: "house",
+              active: activeTab == .home,
+              action: onSelectHome
+            )
+          }
+
+          if auth.mayUseStoryProChrome {
+            goldHairline
+              .padding(.vertical, 16)
+
+            Text(StoryHomeBrand.intelligence.uppercased())
+              .font(StoryHomeType.monoSection)
+              .tracking(1.4)
+              .foregroundStyle(StoryHomeColors.gold)
+              .padding(.horizontal, 8)
+              .padding(.bottom, 8)
+
+            VStack(spacing: 2) {
+              drawerRow(
+                "Archie Research",
+                mark: true,
+                active: activeTab == .archie,
+                action: onSelectArchie
+              )
+              drawerRow(
+                "Market Study",
+                systemImage: "folder",
+                active: false,
+                indented: true
+              ) {
+                onSelectArchie()
+              }
+            }
+          }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 24)
       }
-      .padding(.horizontal, 20)
-      .padding(.top, 64)
-      .padding(.bottom, 24)
 
-      drawerRow("Home", systemImage: "house", action: onSelectHome)
-
-      if auth.mayUseStoryProChrome {
-        drawerRow("Archie Research", systemImage: "sparkle.magnifyingglass") {
-          onClose()
-        }
-        drawerRow("Market Study", systemImage: "folder") {
-          onClose()
-        }
+      VStack(spacing: 2) {
+        drawerRow("Settings", systemImage: "gearshape") { onClose() }
+        drawerRow(
+          "Sign out",
+          systemImage: "rectangle.portrait.and.arrow.right",
+          action: onSignOut
+        )
       }
-
-      Spacer()
-
-      drawerRow("Settings", systemImage: "gearshape") { onClose() }
-      drawerRow("Sign out", systemImage: "rectangle.portrait.and.arrow.right", action: onSignOut)
-        .padding(.bottom, 36)
+      .padding(.horizontal, 16)
+      .padding(.bottom, 36)
+      .padding(.top, 8)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(StoryHomeColors.env1)
+    .safeAreaPadding(.top, 8)
+  }
+
+  private var identityHeader: some View {
+    Button(action: onSelectProfile) {
+      HStack(alignment: .center, spacing: 12) {
+        StoryInitialsAvatar(initials: auth.initials, size: 56)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(auth.displayName)
+            .font(.system(size: 17, weight: .bold))
+            .foregroundStyle(StoryHomeColors.ink)
+            .lineLimit(1)
+          Text(auth.accountKindLabel.uppercased())
+            .font(StoryHomeType.monoMeta)
+            .tracking(0.6)
+            .foregroundStyle(StoryHomeColors.muted)
+        }
+        Spacer(minLength: 0)
+      }
+      .padding(.vertical, 4)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    // No blue focus ring on open — matches web pointer-blur contract.
+  }
+
+  private var goldHairline: some View {
+    Rectangle()
+      .fill(StoryHomeColors.goldDivider)
+      .frame(height: 1)
+      .frame(maxWidth: .infinity)
   }
 
   private func drawerRow(
     _ title: String,
-    systemImage: String,
+    systemImage: String? = nil,
+    mark: Bool = false,
+    active: Bool = false,
+    indented: Bool = false,
     action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
-      HStack(spacing: 14) {
-        Image(systemName: systemImage)
-          .frame(width: 22)
+      HStack(spacing: 12) {
+        if mark {
+          ArchieMarkView(size: 36, roundedSquare: true)
+        } else if let systemImage {
+          Image(systemName: systemImage)
+            .font(.system(size: 18, weight: .medium))
+            .frame(width: 22, height: 22)
+            .opacity(0.8)
+        }
         Text(title)
-        Spacer()
+          .font(StoryHomeType.uiSemibold)
+        Spacer(minLength: 0)
       }
-      .foregroundStyle(StoryHomeColors.paper)
-      .padding(.horizontal, 20)
-      .padding(.vertical, 14)
+      .foregroundStyle(active ? StoryHomeColors.gold : StoryHomeColors.brandWord)
+      .padding(.horizontal, 8)
+      .padding(.leading, indented ? 8 : 0)
+      .padding(.vertical, 10)
+      .frame(minHeight: 44)
+      .background {
+        if active {
+          RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous)
+            .fill(StoryHomeColors.goldWash)
+        }
+      }
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

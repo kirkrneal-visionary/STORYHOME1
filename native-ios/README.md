@@ -12,8 +12,9 @@ Milestone 1 foundation:
 4. Unified left reveal drawer
 5. Bottom dock viewport-anchored; content scrolls behind
 6. Drawer + bottom dock move as one surface
-7. Story Home colors / identity
+7. Story Home colors / identity (tokens + atmosphere aligned with the live site)
 8. One Archie journey against the **real** backend: select parcel → inspect research → save Market Study → reopen study
+9. Visual polish toward the live site: Account reveal + bottom dock language, branded Home/Market/Profile placeholders, Property sheet typography — **no new product scope**, not a `WKWebView` wrapper
 
 Not a `WKWebView` wrapper of the website.
 
