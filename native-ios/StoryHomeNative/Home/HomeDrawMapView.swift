@@ -45,6 +45,7 @@ struct HomeDrawMapView: UIViewRepresentable {
     }
     if isActive {
       context.coordinator.renderArea(area)
+      context.coordinator.fitIfNeeded(area)
     }
   }
 
@@ -55,6 +56,7 @@ struct HomeDrawMapView: UIViewRepresentable {
     private var strokePoints: [CLLocationCoordinate2D] = []
     private var drawing = false
     private var pan: UIPanGestureRecognizer?
+    private var lastFittedSignature: String?
     private let sourceId = "home-draw-source"
     private let fillId = "home-draw-fill"
     private let lineId = "home-draw-line"
@@ -140,10 +142,40 @@ struct HomeDrawMapView: UIViewRepresentable {
 
     func renderArea(_ area: HomeSearchArea?) {
       guard let points = area?.points, points.count >= 3 else {
+        lastFittedSignature = nil
         renderStroke([], sealed: true)
         return
       }
       renderStroke(points, sealed: true)
+    }
+
+    /// Restore camera around an applied Draw polygon (once per distinct area).
+    func fitIfNeeded(_ area: HomeSearchArea?) {
+      guard let map = mapView, let area, area.points.count >= 3 else { return }
+      let signature = area.points
+        .map { "\($0.latitude),\($0.longitude)" }
+        .joined(separator: "|")
+      guard signature != lastFittedSignature else { return }
+      lastFittedSignature = signature
+      let coords = area.points
+      let sw = coords.reduce(coords[0]) { a, b in
+        CLLocationCoordinate2D(
+          latitude: min(a.latitude, b.latitude),
+          longitude: min(a.longitude, b.longitude)
+        )
+      }
+      let ne = coords.reduce(coords[0]) { a, b in
+        CLLocationCoordinate2D(
+          latitude: max(a.latitude, b.latitude),
+          longitude: max(a.longitude, b.longitude)
+        )
+      }
+      let bounds = MLNCoordinateBounds(sw: sw, ne: ne)
+      let cam = map.cameraThatFitsCoordinateBounds(
+        bounds,
+        edgePadding: UIEdgeInsets(top: 28, left: 28, bottom: 28, right: 28)
+      )
+      map.setCamera(cam, animated: false)
     }
 
     private func renderStroke(_ points: [CLLocationCoordinate2D], sealed: Bool) {
@@ -195,6 +227,7 @@ struct HomeDrawMapView: UIViewRepresentable {
     func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
       ensureLayers(style: style)
       renderArea(area.wrappedValue)
+      fitIfNeeded(area.wrappedValue)
       // Prefer streets-looking layers; hide imagery if both exist.
       for layer in style.layers {
         let id = layer.identifier.lowercased()

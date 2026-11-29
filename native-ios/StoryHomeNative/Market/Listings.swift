@@ -435,18 +435,25 @@ struct MarketplaceView: View {
   @Environment(ListingCatalog.self) private var catalog
   var openDrawer: () -> Void
 
-  @State private var search = ListingSearch()
   @State private var showMoreFilters = false
   @State private var appliedNonce = 0
 
+  private var searchBinding: Binding<ListingSearch> {
+    Binding(
+      get: { nav.marketLiveSearch },
+      set: { nav.syncMarketLiveSearch($0) }
+    )
+  }
+
   var body: some View {
+    let search = nav.marketLiveSearch
     let results = catalog.filtered(search)
     NavigationStack {
     ZStack(alignment: .top) {
       StoryAtmosphereBackground()
       VStack(spacing: 0) {
         OverlayHeader(openDrawer: openDrawer)
-        searchBar
+        searchBar(search: search)
         if catalog.loading && catalog.listings.isEmpty {
           Spacer()
           VStack(spacing: 10) {
@@ -459,7 +466,7 @@ struct MarketplaceView: View {
         } else if let error = catalog.error, catalog.listings.isEmpty {
           listingFailure(error)
         } else if results.isEmpty {
-          emptyState
+          emptyState(search: search)
         } else {
           ScrollView {
             LazyVStack(spacing: 16) {
@@ -487,7 +494,7 @@ struct MarketplaceView: View {
       applyHandoff()
     }
     .sheet(isPresented: $showMoreFilters) {
-      MarketplaceMoreFiltersSheet(search: $search)
+      MarketplaceMoreFiltersSheet(search: searchBinding)
         .presentationDetents([.medium, .large])
         .presentationBackground(StoryHomeColors.env1)
     }
@@ -498,14 +505,26 @@ struct MarketplaceView: View {
     guard nav.marketHandoffNonce != appliedNonce else { return }
     appliedNonce = nav.marketHandoffNonce
     let clean = nav.marketFilters.sanitized()
-    search = ListingSearch(from: clean, query: nav.marketQuery, area: nav.marketArea)
+    nav.syncMarketLiveSearch(
+      ListingSearch(from: clean, query: nav.marketQuery, area: nav.marketArea)
+    )
   }
 
-  private var searchBar: some View {
+  private func searchBar(search: ListingSearch) -> some View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass")
         .foregroundStyle(StoryHomeColors.muted)
-      TextField("City, county, or address", text: $search.query)
+      TextField(
+        "City, county, or address",
+        text: Binding(
+          get: { nav.marketLiveSearch.query },
+          set: {
+            var next = nav.marketLiveSearch
+            next.query = $0
+            nav.syncMarketLiveSearch(next)
+          }
+        )
+      )
         .font(StoryHomeType.ui)
         .foregroundStyle(StoryHomeColors.paper)
         .textInputAutocapitalization(.words)
@@ -537,7 +556,7 @@ struct MarketplaceView: View {
     .padding(.bottom, 8)
   }
 
-  private var emptyState: some View {
+  private func emptyState(search: ListingSearch) -> some View {
     VStack(spacing: 10) {
       Spacer()
       Text(catalog.listings.isEmpty ? "No homes listed yet" : "No homes match this search")
@@ -553,7 +572,7 @@ struct MarketplaceView: View {
       .multilineTextAlignment(.center)
       if !catalog.listings.isEmpty, search.activeFilterCount > 0 || !search.query.isEmpty || search.area != nil {
         Button("Clear search filters") {
-          search = ListingSearch()
+          nav.syncMarketLiveSearch(ListingSearch())
         }
         .font(StoryHomeType.control)
         .fontWeight(.semibold)

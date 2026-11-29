@@ -7,10 +7,11 @@ struct HomeSearchHub: View {
   @Binding var query: String
   @Binding var filters: HomeSearchFilters
   @Binding var area: HomeSearchArea?
+  /// Persisted on `AppNavigation` so Filters/Draw mode survives tab switches.
+  @Binding var hubView: HomeSearchHubView
   var onSearch: () -> Void
   var onRentUnavailable: () -> Void
 
-  @State private var view: HomeSearchHubView = .search
   @State private var draft = HomeSearchFilters.default
   @State private var draftArea: HomeSearchArea?
   @State private var activeRange: HomeMeasureZone?
@@ -24,7 +25,7 @@ struct HomeSearchHub: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      switch view {
+      switch hubView {
       case .search:
         searchMode
           .transition(.opacity)
@@ -40,7 +41,17 @@ struct HomeSearchHub: View {
     .frame(maxWidth: .infinity)
     .background(StoryHomeColors.env2)
     .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.lg, style: .continuous))
-    .animation(.easeInOut(duration: 0.24), value: view)
+    .animation(.easeInOut(duration: 0.24), value: hubView)
+    .onAppear {
+      // Re-hydrate drafts when returning to an open Filters / Draw mode.
+      if hubView == .advanced {
+        draft = filters.sanitized()
+      } else if hubView == .map {
+        draftArea = area
+        drawTool = area == nil ? .draw : .move
+        mapMounted = true
+      }
+    }
   }
 
   // MARK: - Summary
@@ -285,7 +296,7 @@ struct HomeSearchHub: View {
 
       ZStack {
         if mapMounted {
-          HomeDrawMapView(area: $draftArea, tool: drawTool, isActive: view == .map)
+          HomeDrawMapView(area: $draftArea, tool: drawTool, isActive: hubView == .map)
         } else {
           StoryHomeColors.env1
             .overlay {
@@ -309,13 +320,13 @@ struct HomeSearchHub: View {
     draft = filters.sanitized()
     activeRange = nil
     exactMode = false
-    view = .advanced
+    hubView = .advanced
   }
 
   private func cancelAdvanced() {
     draft = filters.sanitized()
     activeRange = nil
-    view = .search
+    hubView = .search
   }
 
   private func clearDraft() {
@@ -325,32 +336,32 @@ struct HomeSearchHub: View {
   private func applyAdvanced() {
     filters = draft.sanitized()
     activeRange = nil
-    view = .search
+    hubView = .search
   }
 
   private func openMap() {
     draftArea = area
     drawTool = area == nil ? .draw : .move
     mapMounted = true
-    view = .map
+    hubView = .map
   }
 
   private func cancelMap() {
     draftArea = area
-    view = .search
+    hubView = .search
   }
 
   private func applyMap() {
     area = draftArea
-    view = .search
+    hubView = .search
   }
 
   private func submitPrimary() {
-    if view == .advanced {
+    if hubView == .advanced {
       applyAdvanced()
       return
     }
-    if view == .map {
+    if hubView == .map {
       applyMap()
       return
     }

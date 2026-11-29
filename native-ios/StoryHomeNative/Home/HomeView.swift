@@ -8,13 +8,26 @@ struct HomeView: View {
   @Environment(ListingCatalog.self) private var catalog
   var openDrawer: () -> Void
 
-  @State private var query = ""
-  @State private var buyMode = true
-  @State private var filters = HomeSearchFilters.default
-  @State private var searchArea: HomeSearchArea?
   @State private var rentNote = false
   @State private var sellerNote = false
   @State private var county: CountyStoryCover?
+
+  /// Home card state lives on `AppNavigation` so query + filters + draw survive tab switches.
+  private var buyMode: Binding<Bool> {
+    Binding(get: { nav.homeBuyMode }, set: { nav.homeBuyMode = $0 })
+  }
+
+  private var query: Binding<String> {
+    Binding(get: { nav.homeQuery }, set: { nav.homeQuery = $0 })
+  }
+
+  private var filters: Binding<HomeSearchFilters> {
+    Binding(get: { nav.homeFilters }, set: { nav.homeFilters = $0 })
+  }
+
+  private var searchArea: Binding<HomeSearchArea?> {
+    Binding(get: { nav.homeArea }, set: { nav.homeArea = $0 })
+  }
 
   var body: some View {
     NavigationStack {
@@ -63,10 +76,11 @@ struct HomeView: View {
         .padding(.top, 12)
 
       HomeSearchHub(
-        buyMode: $buyMode,
-        query: $query,
-        filters: $filters,
-        area: $searchArea,
+        buyMode: buyMode,
+        query: query,
+        filters: filters,
+        area: searchArea,
+        hubView: Binding(get: { nav.homeHubView }, set: { nav.homeHubView = $0 }),
         onSearch: submitSearch,
         onRentUnavailable: { rentNote = true }
       )
@@ -76,16 +90,16 @@ struct HomeView: View {
   }
 
   private func submitSearch() {
-    if !buyMode {
+    if !nav.homeBuyMode {
       rentNote = true
       return
     }
-    let clean = filters.sanitized()
-    filters = clean
+    let clean = nav.homeFilters.sanitized()
+    nav.homeFilters = clean
     nav.openMarketplace(
-      query: query.trimmingCharacters(in: .whitespacesAndNewlines),
+      query: nav.homeQuery.trimmingCharacters(in: .whitespacesAndNewlines),
       filters: clean,
-      area: searchArea
+      area: nav.homeArea
     )
   }
 
@@ -118,7 +132,10 @@ struct HomeView: View {
       HStack(spacing: 16) {
         ForEach(CountyStoryCover.cities, id: \.self) { city in
           Button(city) {
-            nav.openMarketplace(query: "\(city), TX")
+            let q = "\(city), TX"
+            nav.homeQuery = q
+            nav.homeHubView = .search
+            nav.openMarketplace(query: q, filters: nav.homeFilters, area: nav.homeArea)
           }
           .font(StoryHomeType.control)
           .foregroundStyle(StoryHomeColors.paper.opacity(0.75))
