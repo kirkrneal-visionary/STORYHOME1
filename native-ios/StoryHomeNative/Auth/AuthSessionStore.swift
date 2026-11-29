@@ -10,8 +10,15 @@ final class AuthSessionStore {
   private(set) var lastError: String?
   private(set) var profilePurpose: String?
   private(set) var profileKind: String?
+  private(set) var fullName: String?
+  private(set) var phone: String?
+  private(set) var website: String?
+  private(set) var bio: String?
 
   private let client: SupabaseClient?
+
+  var supabaseClient: SupabaseClient? { client }
+  var userId: String? { session?.user.id.uuidString.lowercased() }
 
   init() {
     if AppConfig.isConfigured {
@@ -28,8 +35,11 @@ final class AuthSessionStore {
   var accessToken: String? { session?.accessToken }
   var email: String? { session?.user.email }
 
-  /// Display name for chrome — email local-part until a profile name field is ported.
+  /// Display name for chrome — `profiles.full_name`, else email local-part.
   var displayName: String {
+    if let fullName, !fullName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return fullName
+    }
     guard let email else { return "Story Home" }
     let local = email.split(separator: "@").first.map(String.init) ?? email
     return local
@@ -41,6 +51,25 @@ final class AuthSessionStore {
         return String(first).uppercased() + part.dropFirst().lowercased()
       }
       .joined(separator: " ")
+  }
+
+  /// Profile page copy — mirrors web `/profile`.
+  var profileBlurb: String {
+    let purpose = profilePurpose ?? ""
+    let kind = profileKind ?? ""
+    if purpose == "managing_broker" {
+      return "This login is the office account. Roster and branding live here. Story Pro, Archie, and Consumer view stay on this same login."
+    }
+    if purpose == "other_professional" {
+      return "This login is your professional profile. Story Pro and office tools are not on this account."
+    }
+    if kind == "seller" {
+      return "Seller access uses a listing passcode on the website."
+    }
+    if mayUseStoryProChrome {
+      return "Manage your Story Pro workspace, public profile, and listings."
+    }
+    return "Build Story Home Suites and save homes into albums."
   }
 
   var initials: String {
@@ -119,6 +148,36 @@ final class AuthSessionStore {
     session = nil
     profilePurpose = nil
     profileKind = nil
+    fullName = nil
+    phone = nil
+    website = nil
+    bio = nil
+  }
+
+  func updateProfile(fullName: String, phone: String, website: String, bio: String) async throws {
+    guard let client, let userId else {
+      throw APIErrorLike(message: "Sign in required.")
+    }
+    struct Patch: Encodable {
+      let full_name: String
+      let phone: String
+      let website: String
+      let bio: String
+    }
+    try await client
+      .from("profiles")
+      .update(Patch(full_name: fullName, phone: phone, website: website, bio: bio))
+      .eq("id", value: userId)
+      .execute()
+    self.fullName = fullName
+    self.phone = phone
+    self.website = website
+    self.bio = bio
+  }
+
+  private struct APIErrorLike: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
   }
 
   func refreshSessionIfNeeded() async {
@@ -134,22 +193,34 @@ final class AuthSessionStore {
     guard let client, let userId = session?.user.id else {
       profilePurpose = nil
       profileKind = nil
+      fullName = nil
+      phone = nil
+      website = nil
+      bio = nil
       return
     }
     do {
       struct ProfileRow: Decodable {
         let account_purpose: String?
         let account_kind: String?
+        let full_name: String?
+        let phone: String?
+        let website: String?
+        let bio: String?
       }
       let row: ProfileRow = try await client
         .from("profiles")
-        .select("account_purpose, account_kind")
+        .select("account_purpose, account_kind, full_name, phone, website, bio")
         .eq("id", value: userId.uuidString)
         .single()
         .execute()
         .value
       profilePurpose = row.account_purpose
       profileKind = row.account_kind
+      fullName = row.full_name
+      phone = row.phone
+      website = row.website
+      bio = row.bio
     } catch {
       // Profile read failure does not invent Pro access; APIs still gate.
       profilePurpose = nil

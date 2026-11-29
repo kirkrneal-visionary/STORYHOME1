@@ -1,45 +1,22 @@
 import SwiftUI
 
 /// Floating smoked-glass dock — visual language from web `GlobalNav` / `.story-bottom-dock`.
+/// Pro: Home / Pro / Archie / Profile. Consumer: Home / Suites / Search / Profile.
 struct BottomDock: View {
   @Environment(AuthSessionStore.self) private var auth
-  @Binding var tab: PrimaryTab
+  @Environment(AppNavigation.self) private var nav
 
   var body: some View {
     HStack(spacing: 0) {
-      dockCell(
-        .home,
-        label: "Home",
-        systemImage: "house"
-      )
+      dockCell(.home, label: "Home", systemImage: "house")
       if auth.mayUseStoryProChrome {
-        dockCell(
-          .marketplace,
-          label: "Pro",
-          systemImage: "briefcase"
-        )
-        dockCell(
-          .archie,
-          label: "Archie",
-          mark: true
-        )
+        dockCell(.pro, label: "Pro", systemImage: "briefcase")
+        dockCell(.archie, label: "Archie", mark: true)
       } else {
-        dockCell(
-          .marketplace,
-          label: "Market",
-          systemImage: "building.2"
-        )
-        dockCell(
-          .archie,
-          label: "Archie",
-          mark: true
-        )
+        dockCell(.suites, label: "Suites", systemImage: "bookmark")
+        dockCell(.marketplace, label: "Search", systemImage: "magnifyingglass")
       }
-      dockCell(
-        .profile,
-        label: "Profile",
-        systemImage: "person"
-      )
+      dockCell(.profile, label: "Profile", systemImage: "person")
     }
     .padding(.horizontal, 5)
     .padding(.vertical, 4)
@@ -58,7 +35,6 @@ struct BottomDock: View {
           .fill(StoryHomeColors.dockGlass)
       }
       .overlay {
-        // Smoked plate + soft top wash (web ::after).
         RoundedRectangle(cornerRadius: StoryHomeRadius.dock, style: .continuous)
           .fill(
             LinearGradient(
@@ -77,7 +53,6 @@ struct BottomDock: View {
           .allowsHitTesting(false)
       }
       .overlay(alignment: .top) {
-        // Wave 6 — top-rim highlight only. No outline. No shadow puddle.
         Capsule()
           .fill(StoryHomeColors.dockRim)
           .frame(height: 1)
@@ -94,9 +69,13 @@ struct BottomDock: View {
     systemImage: String? = nil,
     mark: Bool = false
   ) -> some View {
-    let active = tab == id
+    let active = isActive(id)
     return Button {
-      tab = id
+      if id == .archie {
+        nav.openArchie(.research)
+      } else {
+        nav.tab = id
+      }
     } label: {
       VStack(spacing: 2) {
         Group {
@@ -132,5 +111,15 @@ struct BottomDock: View {
     .buttonStyle(.plain)
     .accessibilityLabel(label)
     .accessibilityAddTraits(active ? .isSelected : [])
+  }
+
+  private func isActive(_ id: PrimaryTab) -> Bool {
+    if id == .home { return nav.tab == .home }
+    if id == .profile { return nav.tab == .profile }
+    if id == .pro { return nav.tab == .pro }
+    if id == .archie { return nav.tab == .archie }
+    if id == .suites { return nav.tab == .suites }
+    if id == .marketplace { return nav.tab == .marketplace }
+    return nav.tab == id
   }
 }
