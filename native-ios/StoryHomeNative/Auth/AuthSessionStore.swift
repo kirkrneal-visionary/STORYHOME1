@@ -14,8 +14,15 @@ final class AuthSessionStore {
   private(set) var phone: String?
   private(set) var website: String?
   private(set) var bio: String?
+  private(set) var professionalRole: String?
+  private(set) var primaryMarketCity: String?
+  private(set) var photoURL: URL?
+  private(set) var username: String?
+  private(set) var starRating: Double?
+  private(set) var reviewCount: Int?
 
   private let client: SupabaseClient?
+  private let api = StoryHomeAPIClient()
 
   var supabaseClient: SupabaseClient? { client }
   var userId: String? { session?.user.id.uuidString.lowercased() }
@@ -113,6 +120,7 @@ final class AuthSessionStore {
     do {
       session = try await client.auth.session
       await refreshProfile()
+      await refreshUsername()
     } catch {
       session = nil
     }
@@ -132,6 +140,7 @@ final class AuthSessionStore {
       )
       session = result
       await refreshProfile()
+      await refreshUsername()
     } catch {
       lastError = Self.friendlyAuthError(error)
     }
@@ -145,13 +154,21 @@ final class AuthSessionStore {
     } catch {
       lastError = error.localizedDescription
     }
-    session = nil
-    profilePurpose = nil
-    profileKind = nil
-    fullName = nil
-    phone = nil
-    website = nil
-    bio = nil
+    clearLocalSession()
+  }
+
+  /// Local-only sign-out after forced_logout stamp — mirrors web `signOut({ scope: "local" })`.
+  func signOutLocal() async {
+    guard let client else {
+      clearLocalSession()
+      return
+    }
+    do {
+      try await client.auth.signOut(scope: .local)
+    } catch {
+      // Still clear local chrome.
+    }
+    clearLocalSession()
   }
 
   func updateProfile(fullName: String, phone: String, website: String, bio: String) async throws {
@@ -195,6 +212,23 @@ final class AuthSessionStore {
     self.bio = row.bio ?? bio
   }
 
+  func refreshUsername() async {
+    guard let token = accessToken else {
+      username = nil
+      return
+    }
+    do {
+      let payload = try await api.getOwnUsername(accessToken: token)
+      username = payload.username
+    } catch {
+      // Username is optional chrome — keep prior value on transient failure.
+    }
+  }
+
+  func setUsernameLocal(_ value: String?) {
+    username = value
+  }
+
   private struct APIErrorLike: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -209,6 +243,51 @@ final class AuthSessionStore {
     }
   }
 
+  /// Honor `forced_logout_at` from Sign out everywhere — same rule as web session liveness.
+  func checkForcedLogout() async {
+    guard let client, session != nil else { return }
+    do {
+      let data = try await client.rpc("my_forced_logout_at").execute().data
+      let stamp = Self.parseForcedLogoutStamp(data)
+      let issuedMs = Self.parseJwtIssuedAtMs(session?.accessToken)
+      if Self.shouldForceLocalLogout(issuedAtMs: issuedMs, forcedLogoutAt: stamp) {
+        await signOutLocal()
+      }
+    } catch {
+      // Soft-fail — next wake retries.
+    }
+  }
+
+  private static func parseForcedLogoutStamp(_ data: Data) -> String? {
+    if let s = try? JSONDecoder().decode(String?.self, from: data) {
+      return s
+    }
+    if let s = String(data: data, encoding: .utf8)?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+    {
+      if s.isEmpty || s == "null" { return nil }
+      return s
+    }
+    return nil
+  }
+
+  private func clearLocalSession() {
+    session = nil
+    profilePurpose = nil
+    profileKind = nil
+    fullName = nil
+    phone = nil
+    website = nil
+    bio = nil
+    professionalRole = nil
+    primaryMarketCity = nil
+    photoURL = nil
+    username = nil
+    starRating = nil
+    reviewCount = nil
+  }
+
   private func refreshProfile() async {
     guard let client, let userId = session?.user.id else {
       profilePurpose = nil
@@ -217,6 +296,11 @@ final class AuthSessionStore {
       phone = nil
       website = nil
       bio = nil
+      professionalRole = nil
+      primaryMarketCity = nil
+      photoURL = nil
+      starRating = nil
+      reviewCount = nil
       return
     }
     do {
@@ -227,10 +311,18 @@ final class AuthSessionStore {
         let phone: String?
         let website: String?
         let bio: String?
+        let professional_role: String?
+        let primary_market_city: String?
+        let photo_url: String?
+        let avatar_url: String?
+        let star_rating: Double?
+        let review_count: Int?
       }
       let row: ProfileRow = try await client
         .from("profiles")
-        .select("account_purpose, account_kind, full_name, phone, website, bio")
+        .select(
+          "account_purpose, account_kind, full_name, phone, website, bio, professional_role, primary_market_city, photo_url, avatar_url, star_rating, review_count"
+        )
         .eq("id", value: userId.uuidString)
         .single()
         .execute()
@@ -241,6 +333,11 @@ final class AuthSessionStore {
       phone = row.phone
       website = row.website
       bio = row.bio
+      professionalRole = row.professional_role
+      primaryMarketCity = row.primary_market_city
+      photoURL = (row.photo_url ?? row.avatar_url).flatMap(URL.init(string:))
+      starRating = row.star_rating
+      reviewCount = row.review_count
     } catch {
       // Profile read failure does not invent Pro access; APIs still gate.
       profilePurpose = nil
@@ -257,5 +354,36 @@ final class AuthSessionStore {
       return "Confirm your email, then sign in again."
     }
     return text
+  }
+
+  /// Mirrors web `parseJwtIssuedAtMs`.
+  static func parseJwtIssuedAtMs(_ accessToken: String?) -> Double? {
+    guard let accessToken else { return nil }
+    let parts = accessToken.split(separator: ".")
+    guard parts.count >= 2 else { return nil }
+    var b64 = String(parts[1])
+      .replacingOccurrences(of: "-", with: "+")
+      .replacingOccurrences(of: "_", with: "/")
+    let pad = (4 - b64.count % 4) % 4
+    if pad > 0 { b64 += String(repeating: "=", count: pad) }
+    guard let data = Data(base64Encoded: b64),
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let iat = json["iat"] as? Double
+    else { return nil }
+    return iat * 1000
+  }
+
+  /// Mirrors web `shouldForceLocalLogout`.
+  static func shouldForceLocalLogout(issuedAtMs: Double?, forcedLogoutAt: String?) -> Bool {
+    guard let issuedAtMs, let forcedLogoutAt, !forcedLogoutAt.isEmpty else { return false }
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    var stamp = formatter.date(from: forcedLogoutAt)
+    if stamp == nil {
+      formatter.formatOptions = [.withInternetDateTime]
+      stamp = formatter.date(from: forcedLogoutAt)
+    }
+    guard let stamp else { return false }
+    return stamp.timeIntervalSince1970 * 1000 > issuedAtMs
   }
 }

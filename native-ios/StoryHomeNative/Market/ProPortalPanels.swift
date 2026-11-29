@@ -1195,31 +1195,37 @@ struct ProNetworkPanel: View {
           .foregroundStyle(StoryHomeColors.muted)
       } else {
         ForEach(people) { p in
-          HStack(alignment: .top, spacing: 12) {
-            StoryInitialsAvatar(initials: p.initials, size: 36)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(p.name)
-                .font(StoryHomeType.cardTitle)
-                .foregroundStyle(StoryHomeColors.paper)
-              Text(
-                [p.role, p.city]
-                  .compactMap { $0 }
-                  .filter { !$0.isEmpty }
-                  .joined(separator: " · ")
-              )
-              .font(StoryHomeType.meta)
-              .foregroundStyle(StoryHomeColors.muted)
-              if let rating = p.starRating, let count = p.reviewCount, count > 0 {
-                Text(String(format: "%.1f · %d reviews", rating, count))
-                  .font(StoryHomeType.caption)
-                  .foregroundStyle(StoryHomeColors.gold)
+          NavigationLink {
+            AgentWorldView(agentId: p.id)
+          } label: {
+            HStack(alignment: .top, spacing: 12) {
+              StoryInitialsAvatar(initials: p.initials, size: 36)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(p.name)
+                  .font(StoryHomeType.cardTitle)
+                  .foregroundStyle(StoryHomeColors.paper)
+                Text(
+                  [p.role, p.city]
+                    .compactMap { $0 }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " · ")
+                )
+                .font(StoryHomeType.meta)
+                .foregroundStyle(StoryHomeColors.muted)
+                if let rating = p.starRating, let count = p.reviewCount, count > 0 {
+                  Text(String(format: "%.1f · %d reviews", rating, count))
+                    .font(StoryHomeType.caption)
+                    .foregroundStyle(StoryHomeColors.gold)
+                }
               }
+              Spacer(minLength: 0)
             }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(StoryHomeColors.env2.opacity(0.7))
+            .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
           }
-          .padding(12)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(StoryHomeColors.env2.opacity(0.7))
-          .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+          .buttonStyle(.plain)
         }
       }
     }

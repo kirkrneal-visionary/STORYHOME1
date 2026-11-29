@@ -187,6 +187,87 @@ actor StoryHomeAPIClient {
     return try await getPublicFlexible(queryURL("api/parcels/search", items))
   }
 
+  // MARK: - Account / security (same `/api/account/*` as web Settings)
+
+  func getSecurityStatus(accessToken: String) async throws -> SecurityStatusPayload {
+    try await get(
+      baseURL.appendingPathComponent("api/account/security-status"),
+      accessToken: accessToken
+    )
+  }
+
+  func changePassword(
+    accessToken: String,
+    currentPassword: String,
+    newPassword: String
+  ) async throws -> AccountOkPayload {
+    struct Body: Encodable {
+      let currentPassword: String
+      let newPassword: String
+    }
+    return try await post(
+      baseURL.appendingPathComponent("api/account/change-password"),
+      accessToken: accessToken,
+      body: Body(currentPassword: currentPassword, newPassword: newPassword)
+    )
+  }
+
+  func changeEmail(
+    accessToken: String,
+    email: String,
+    currentPassword: String
+  ) async throws -> AccountOkPayload {
+    struct Body: Encodable {
+      let email: String
+      let currentPassword: String
+    }
+    return try await post(
+      baseURL.appendingPathComponent("api/account/change-email"),
+      accessToken: accessToken,
+      body: Body(email: email, currentPassword: currentPassword)
+    )
+  }
+
+  func signOutEverywhere(accessToken: String) async throws -> AccountOkPayload {
+    struct Empty: Encodable {}
+    return try await post(
+      baseURL.appendingPathComponent("api/account/sign-out-all"),
+      accessToken: accessToken,
+      body: Empty()
+    )
+  }
+
+  func getOwnUsername(accessToken: String) async throws -> UsernameOwnPayload {
+    try await get(
+      baseURL.appendingPathComponent("api/account/username"),
+      accessToken: accessToken
+    )
+  }
+
+  func checkUsernameAvailability(
+    accessToken: String,
+    query: String
+  ) async throws -> UsernameAvailabilityPayload {
+    try await get(
+      queryURL("api/account/username/availability", [
+        .init(name: "q", value: query),
+      ]),
+      accessToken: accessToken
+    )
+  }
+
+  func claimUsername(
+    accessToken: String,
+    username: String
+  ) async throws -> UsernameClaimPayload {
+    struct Body: Encodable { let username: String }
+    return try await post(
+      baseURL.appendingPathComponent("api/account/username/claim"),
+      accessToken: accessToken,
+      body: Body(username: username)
+    )
+  }
+
   func saveProspect(
     accessToken: String,
     request: SaveProspectRequest
@@ -956,6 +1037,40 @@ enum LaunchCounty: String, CaseIterable, Identifiable {
 struct CadParcelSearchPayload: Decodable {
   let parcels: [CadParcelHitDTO]?
   let error: String?
+}
+
+struct AccountOkPayload: Decodable {
+  let ok: Bool?
+  let error: String?
+  let message: String?
+}
+
+struct SecurityStatusPayload: Decodable {
+  let ok: Bool?
+  let error: String?
+  let email: String?
+  let emailConfirmed: Bool?
+  let lastSignInAt: String?
+  let confirmedAt: String?
+}
+
+struct UsernameOwnPayload: Decodable {
+  let username: String?
+  let error: String?
+}
+
+struct UsernameAvailabilityPayload: Decodable {
+  let status: String?
+  let normalized: String?
+  let code: String?
+  let error: String?
+}
+
+struct UsernameClaimPayload: Decodable {
+  let ok: Bool?
+  let error: String?
+  let username: String?
+  let code: String?
 }
 
 /// Decoded via `convertFromSnakeCase` from `/api/parcels/search`.
