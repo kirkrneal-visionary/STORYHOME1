@@ -9,6 +9,10 @@
 /* Begin PBXBuildFile section */
 		5DE7A0660BCF49EE9377C915 /* StoryHomeNativeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBB8CC3E2FD74A0DA619D1BD /* StoryHomeNativeApp.swift */; };
 		9BC2820E57B54035BBEE3C54 /* ArchieJourneyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4E27B996EB24E0EAB0F3B71 /* ArchieJourneyView.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* ArchieModuleTiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E4F5061728394A5B6C /* ArchieModuleTiles.swift */; };
+		C2D3E4F5061728394A5B6C7D /* ResearchWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E4F5061728394A5B6C7D8E /* ResearchWorkspaceView.swift */; };
+		E4F5061728394A5B6C7D8E9F /* MarketStudyListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5061728394A5B6C7D8E9F0A /* MarketStudyListView.swift */; };
+		061728394A5B6C7D8E9F0A1B /* ProspectsListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1728394A5B6C7D8E9F0A1B2C /* ProspectsListView.swift */; };
 		296B7B10356E4FDB87B09C1F /* ResearchMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4D119D4CD2B4135BB54850D /* ResearchMapView.swift */; };
 		844006F65E4A44DEB04AB4FE /* AuthSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2BE64EFF80A4F61BA26EA98 /* AuthSessionStore.swift */; };
 		F388BE8F2CB4427EBD3B11C0 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C52DD5367BC846879BE438B1 /* SignInView.swift */; };
@@ -29,6 +33,10 @@
 		C879551A914C4E2591A51259 /* StoryHomeNative.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = StoryHomeNative.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DBB8CC3E2FD74A0DA619D1BD /* StoryHomeNativeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoryHomeNativeApp.swift; sourceTree = "<group>"; };
 		E4E27B996EB24E0EAB0F3B71 /* ArchieJourneyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchieJourneyView.swift; sourceTree = "<group>"; };
+		B1C2D3E4F5061728394A5B6C /* ArchieModuleTiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchieModuleTiles.swift; sourceTree = "<group>"; };
+		D3E4F5061728394A5B6C7D8E /* ResearchWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResearchWorkspaceView.swift; sourceTree = "<group>"; };
+		F5061728394A5B6C7D8E9F0A /* MarketStudyListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketStudyListView.swift; sourceTree = "<group>"; };
+		1728394A5B6C7D8E9F0A1B2C /* ProspectsListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProspectsListView.swift; sourceTree = "<group>"; };
 		F4D119D4CD2B4135BB54850D /* ResearchMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResearchMapView.swift; sourceTree = "<group>"; };
 		F2BE64EFF80A4F61BA26EA98 /* AuthSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSessionStore.swift; sourceTree = "<group>"; };
 		C52DD5367BC846879BE438B1 /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInView.swift; sourceTree = "<group>"; };
@@ -85,6 +93,10 @@
 			isa = PBXGroup;
 			children = (
 				E4E27B996EB24E0EAB0F3B71 /* ArchieJourneyView.swift */,
+				B1C2D3E4F5061728394A5B6C /* ArchieModuleTiles.swift */,
+				D3E4F5061728394A5B6C7D8E /* ResearchWorkspaceView.swift */,
+				F5061728394A5B6C7D8E9F0A /* MarketStudyListView.swift */,
+				1728394A5B6C7D8E9F0A1B2C /* ProspectsListView.swift */,
 				F4D119D4CD2B4135BB54850D /* ResearchMapView.swift */,
 			);
 			path = Archie;
@@ -248,6 +260,10 @@
 			files = (
 				5DE7A0660BCF49EE9377C915 /* StoryHomeNativeApp.swift in Sources */,
 				9BC2820E57B54035BBEE3C54 /* ArchieJourneyView.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* ArchieModuleTiles.swift in Sources */,
+				C2D3E4F5061728394A5B6C7D /* ResearchWorkspaceView.swift in Sources */,
+				E4F5061728394A5B6C7D8E9F /* MarketStudyListView.swift in Sources */,
+				061728394A5B6C7D8E9F0A1B /* ProspectsListView.swift in Sources */,
 				296B7B10356E4FDB87B09C1F /* ResearchMapView.swift in Sources */,
 				844006F65E4A44DEB04AB4FE /* AuthSessionStore.swift in Sources */,
 				F388BE8F2CB4427EBD3B11C0 /* SignInView.swift in Sources */,

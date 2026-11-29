@@ -54,6 +54,14 @@ struct AccountRevealDrawer: View {
               ) {
                 onSelectArchie()
               }
+              drawerRow(
+                "Prospect",
+                systemImage: "bookmark",
+                active: false,
+                indented: true
+              ) {
+                onSelectArchie()
+              }
             }
           }
         }

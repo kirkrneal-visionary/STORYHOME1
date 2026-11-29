@@ -1,6 +1,6 @@
 {
   "version": 8,
-  "name": "Story Home Launch7 M1",
+  "name": "Story Home Launch7 Research",
   "glyphs": "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
   "sources": {
     "launch7-streets": {
@@ -19,6 +19,16 @@
       ],
       "tileSize": 256,
       "attribution": "© Story Home imagery pipeline"
+    },
+    "story-lidar-dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "https://www.storyhome.app/api/map/lidar/dem/{z}/{x}/{y}.png"
+      ],
+      "tileSize": 256,
+      "maxzoom": 16,
+      "encoding": "terrarium",
+      "attribution": "Elevation © USGS 3DEP · Texas StratMap / TxGIO"
     },
     "parcels": {
       "type": "vector",
@@ -39,8 +49,50 @@
       "id": "imagery",
       "type": "raster",
       "source": "launch7-imagery",
+      "layout": { "visibility": "none" },
+      "paint": {
+        "raster-opacity": 1,
+        "raster-fade-duration": 0
+      },
       "minzoom": 0,
       "maxzoom": 22
+    },
+    {
+      "id": "launch7-water",
+      "type": "fill",
+      "source": "launch7-streets",
+      "source-layer": "water",
+      "paint": {
+        "fill-color": "#1a2433",
+        "fill-opacity": 0.85
+      }
+    },
+    {
+      "id": "launch7-landcover",
+      "type": "fill",
+      "source": "launch7-streets",
+      "source-layer": "landcover",
+      "paint": {
+        "fill-color": "#121820",
+        "fill-opacity": 0.35
+      }
+    },
+    {
+      "id": "launch7-streets-road-casing",
+      "type": "line",
+      "source": "launch7-streets",
+      "source-layer": "transportation",
+      "paint": {
+        "line-color": "#0b0d11",
+        "line-width": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          8, 1.2,
+          14, 5.5
+        ],
+        "line-opacity": 0.55
+      }
     },
     {
       "id": "launch7-streets-road",
@@ -49,8 +101,49 @@
       "source-layer": "transportation",
       "paint": {
         "line-color": "#d7dde8",
-        "line-width": 1.25,
-        "line-opacity": 0.7
+        "line-width": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          8, 0.6,
+          14, 2.4
+        ],
+        "line-opacity": 0.85
+      }
+    },
+    {
+      "id": "launch7-boundary",
+      "type": "line",
+      "source": "launch7-streets",
+      "source-layer": "boundary",
+      "paint": {
+        "line-color": "#f5b71e",
+        "line-width": 1.1,
+        "line-opacity": 0.45
+      }
+    },
+    {
+      "id": "launch7-place-label",
+      "type": "symbol",
+      "source": "launch7-streets",
+      "source-layer": "place",
+      "layout": {
+        "text-field": ["coalesce", ["get", "name"], ["get", "name:en"], ""],
+        "text-size": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          8, 11,
+          14, 15
+        ],
+        "text-font": ["Open Sans Regular", "Arial Unicode MS Regular"],
+        "text-max-width": 8,
+        "visibility": "visible"
+      },
+      "paint": {
+        "text-color": "#f7f4ec",
+        "text-halo-color": "#0b0d11",
+        "text-halo-width": 1.2
       }
     },
     {
@@ -74,6 +167,19 @@
       "paint": {
         "fill-color": "#f5b71e",
         "fill-opacity": 0.01
+      }
+    },
+    {
+      "id": "parcels-selected",
+      "type": "line",
+      "source": "parcels",
+      "source-layer": "parcels",
+      "minzoom": 13,
+      "filter": ["==", ["get", "prop_id"], ""],
+      "paint": {
+        "line-color": "#f5b71e",
+        "line-width": 2.6,
+        "line-opacity": 1
       }
     }
   ]

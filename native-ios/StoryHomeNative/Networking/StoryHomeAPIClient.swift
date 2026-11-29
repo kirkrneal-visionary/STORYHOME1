@@ -61,6 +61,15 @@ actor StoryHomeAPIClient {
     )
   }
 
+  func listMarketFrames(accessToken: String, folderId: String) async throws -> FramesPayload {
+    var comps = URLComponents(
+      url: baseURL.appendingPathComponent("api/shi/studies/frames"),
+      resolvingAgainstBaseURL: false
+    )!
+    comps.queryItems = [URLQueryItem(name: "folderId", value: folderId)]
+    return try await get(comps.url!, accessToken: accessToken)
+  }
+
   func saveMarketFrame(
     accessToken: String,
     request: SaveFrameRequest
@@ -79,6 +88,32 @@ actor StoryHomeAPIClient {
     )!
     comps.queryItems = [URLQueryItem(name: "frameId", value: frameId)]
     return try await get(comps.url!, accessToken: accessToken)
+  }
+
+  /// Legacy watched territories — still listed under Market Study (read/reopen only).
+  func listFarms(accessToken: String) async throws -> FarmsPayload {
+    try await get(
+      baseURL.appendingPathComponent("api/shi/farms"),
+      accessToken: accessToken
+    )
+  }
+
+  func listProspects(accessToken: String) async throws -> ProspectsPayload {
+    try await get(
+      baseURL.appendingPathComponent("api/shi/prospects"),
+      accessToken: accessToken
+    )
+  }
+
+  func saveProspect(
+    accessToken: String,
+    request: SaveProspectRequest
+  ) async throws -> SaveProspectPayload {
+    try await post(
+      baseURL.appendingPathComponent("api/shi/prospects"),
+      accessToken: accessToken,
+      body: request
+    )
   }
 
   // MARK: - HTTP
@@ -130,6 +165,60 @@ struct PropertyPayload: Decodable {
   let error: String?
 }
 
+struct PropertyValueYearDTO: Decodable, Identifiable {
+  var id: Int { taxYear }
+  let taxYear: Int
+  let landValue: Double?
+  let improvementValue: Double?
+  let marketValue: Double?
+  let appraisedValue: Double?
+  let assessedValue: Double?
+
+  enum CodingKeys: String, CodingKey {
+    case taxYear, tax_year
+    case landValue, land_value
+    case improvementValue, improvement_value
+    case marketValue, market_value
+    case appraisedValue, appraised_value
+    case assessedValue, assessed_value
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    taxYear = try c.decodeIfPresent(Int.self, forKey: .taxYear)
+      ?? c.decodeIfPresent(Int.self, forKey: .tax_year)
+      ?? 0
+    landValue = try c.decodeIfPresent(Double.self, forKey: .landValue)
+      ?? c.decodeIfPresent(Double.self, forKey: .land_value)
+    improvementValue = try c.decodeIfPresent(Double.self, forKey: .improvementValue)
+      ?? c.decodeIfPresent(Double.self, forKey: .improvement_value)
+    marketValue = try c.decodeIfPresent(Double.self, forKey: .marketValue)
+      ?? c.decodeIfPresent(Double.self, forKey: .market_value)
+    appraisedValue = try c.decodeIfPresent(Double.self, forKey: .appraisedValue)
+      ?? c.decodeIfPresent(Double.self, forKey: .appraised_value)
+    assessedValue = try c.decodeIfPresent(Double.self, forKey: .assessedValue)
+      ?? c.decodeIfPresent(Double.self, forKey: .assessed_value)
+  }
+}
+
+struct PropertyFreshnessDTO: Decodable {
+  let label: String?
+  let stale: Bool?
+  let ageHours: Double?
+
+  enum CodingKeys: String, CodingKey {
+    case label, stale, ageHours, age_hours
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    label = try c.decodeIfPresent(String.self, forKey: .label)
+    stale = try c.decodeIfPresent(Bool.self, forKey: .stale)
+    ageHours = try c.decodeIfPresent(Double.self, forKey: .ageHours)
+      ?? c.decodeIfPresent(Double.self, forKey: .age_hours)
+  }
+}
+
 struct PropertyDTO: Decodable, Identifiable {
   var id: String { propId }
   let propId: String
@@ -137,22 +226,36 @@ struct PropertyDTO: Decodable, Identifiable {
   let source: String?
   let ownerName: String?
   let situsAddress: String?
+  let situsCity: String?
   let countyName: String?
+  let countyFips: String?
   let acres: Double?
   let marketValue: Double?
+  let landValue: Double?
+  let improvementValue: Double?
+  let taxYear: Int?
+  let legalDescription: String?
+  let propertyCategory: String?
+  let values: [PropertyValueYearDTO]
+  let freshness: PropertyFreshnessDTO?
+  let centroidLat: Double?
+  let centroidLng: Double?
 
   private enum CodingKeys: String, CodingKey {
-    case propId, source, ownerName, situsAddress, countyName, acres, marketValue, legalAcreage
+    case propId, source, ownerName, situsAddress, situsCity, countyName, countyFips
+    case acres, marketValue, landValue, improvementValue, taxYear, legalDescription
+    case propertyCategory, values, freshness, legalAcreage, centroidLat, centroidLng
   }
 
   private enum Alt: String, CodingKey {
-    case prop_id, owner_name, situs_address, county_name, market_value, legal_acreage
+    case prop_id, owner_name, situs_address, situs_city, county_name, county_fips
+    case market_value, land_value, improvement_value, tax_year, legal_description
+    case property_category, legal_acreage, centroid_lat, centroid_lng
   }
 
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     let alt = try decoder.container(keyedBy: Alt.self)
-    // Server property JSON uses camelCase (`ShiPropertyDetail`); tolerate snake_case.
     propId = try c.decodeIfPresent(String.self, forKey: .propId)
       ?? alt.decodeIfPresent(String.self, forKey: .prop_id)
       ?? "unknown"
@@ -161,13 +264,33 @@ struct PropertyDTO: Decodable, Identifiable {
       ?? alt.decodeIfPresent(String.self, forKey: .owner_name)
     situsAddress = try c.decodeIfPresent(String.self, forKey: .situsAddress)
       ?? alt.decodeIfPresent(String.self, forKey: .situs_address)
+    situsCity = try c.decodeIfPresent(String.self, forKey: .situsCity)
+      ?? alt.decodeIfPresent(String.self, forKey: .situs_city)
     countyName = try c.decodeIfPresent(String.self, forKey: .countyName)
       ?? alt.decodeIfPresent(String.self, forKey: .county_name)
+    countyFips = try c.decodeIfPresent(String.self, forKey: .countyFips)
+      ?? alt.decodeIfPresent(String.self, forKey: .county_fips)
     acres = try c.decodeIfPresent(Double.self, forKey: .legalAcreage)
       ?? c.decodeIfPresent(Double.self, forKey: .acres)
       ?? alt.decodeIfPresent(Double.self, forKey: .legal_acreage)
     marketValue = try c.decodeIfPresent(Double.self, forKey: .marketValue)
       ?? alt.decodeIfPresent(Double.self, forKey: .market_value)
+    landValue = try c.decodeIfPresent(Double.self, forKey: .landValue)
+      ?? alt.decodeIfPresent(Double.self, forKey: .land_value)
+    improvementValue = try c.decodeIfPresent(Double.self, forKey: .improvementValue)
+      ?? alt.decodeIfPresent(Double.self, forKey: .improvement_value)
+    taxYear = try c.decodeIfPresent(Int.self, forKey: .taxYear)
+      ?? alt.decodeIfPresent(Int.self, forKey: .tax_year)
+    legalDescription = try c.decodeIfPresent(String.self, forKey: .legalDescription)
+      ?? alt.decodeIfPresent(String.self, forKey: .legal_description)
+    propertyCategory = try c.decodeIfPresent(String.self, forKey: .propertyCategory)
+      ?? alt.decodeIfPresent(String.self, forKey: .property_category)
+    values = try c.decodeIfPresent([PropertyValueYearDTO].self, forKey: .values) ?? []
+    freshness = try c.decodeIfPresent(PropertyFreshnessDTO.self, forKey: .freshness)
+    centroidLat = try c.decodeIfPresent(Double.self, forKey: .centroidLat)
+      ?? alt.decodeIfPresent(Double.self, forKey: .centroid_lat)
+    centroidLng = try c.decodeIfPresent(Double.self, forKey: .centroidLng)
+      ?? alt.decodeIfPresent(Double.self, forKey: .centroid_lng)
   }
 }
 
@@ -183,9 +306,11 @@ struct StudyFolderDTO: Decodable, Identifiable {
   let id: String
   let name: String?
   let countySource: String?
+  let countyName: String?
+  let frameCount: Int?
 
   enum CodingKeys: String, CodingKey {
-    case id, name, countySource, county_source
+    case id, name, countySource, county_source, countyName, county_name, frameCount, frame_count
   }
 
   init(from decoder: Decoder) throws {
@@ -194,7 +319,15 @@ struct StudyFolderDTO: Decodable, Identifiable {
     name = try c.decodeIfPresent(String.self, forKey: .name)
     countySource = try c.decodeIfPresent(String.self, forKey: .countySource)
       ?? c.decodeIfPresent(String.self, forKey: .county_source)
+    countyName = try c.decodeIfPresent(String.self, forKey: .countyName)
+      ?? c.decodeIfPresent(String.self, forKey: .county_name)
+    frameCount = try c.decodeIfPresent(Int.self, forKey: .frameCount)
+      ?? c.decodeIfPresent(Int.self, forKey: .frame_count)
   }
+}
+
+struct FramesPayload: Decodable {
+  let frames: [MarketFrameDTO]
 }
 
 struct FramePayload: Decodable {
@@ -208,12 +341,15 @@ struct MarketFrameDTO: Decodable, Identifiable {
   let mapCenterLat: Double?
   let mapCenterLng: Double?
   let mapZoom: Double?
+  let updatedAt: String?
+  let color: String?
 
   enum CodingKeys: String, CodingKey {
-    case id, name, folderId, folder_id
+    case id, name, folderId, folder_id, color
     case mapCenterLat, map_center_lat
     case mapCenterLng, map_center_lng
     case mapZoom, map_zoom
+    case updatedAt, updated_at
   }
 
   init(from decoder: Decoder) throws {
@@ -228,7 +364,130 @@ struct MarketFrameDTO: Decodable, Identifiable {
       ?? c.decodeIfPresent(Double.self, forKey: .map_center_lng)
     mapZoom = try c.decodeIfPresent(Double.self, forKey: .mapZoom)
       ?? c.decodeIfPresent(Double.self, forKey: .map_zoom)
+    updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)
+      ?? c.decodeIfPresent(String.self, forKey: .updated_at)
+    color = try c.decodeIfPresent(String.self, forKey: .color)
   }
+}
+
+struct FarmsPayload: Decodable {
+  let farms: [FarmDTO]
+}
+
+struct FarmDTO: Decodable, Identifiable {
+  let id: String
+  let name: String?
+  let countyName: String?
+  let countySource: String?
+  let mapCenterLat: Double?
+  let mapCenterLng: Double?
+  let mapZoom: Double?
+
+  enum CodingKeys: String, CodingKey {
+    case id, name
+    case countyName, county_name
+    case countySource, county_source
+    case mapCenterLat, map_center_lat
+    case mapCenterLng, map_center_lng
+    case mapZoom, map_zoom
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    name = try c.decodeIfPresent(String.self, forKey: .name)
+    countyName = try c.decodeIfPresent(String.self, forKey: .countyName)
+      ?? c.decodeIfPresent(String.self, forKey: .county_name)
+    countySource = try c.decodeIfPresent(String.self, forKey: .countySource)
+      ?? c.decodeIfPresent(String.self, forKey: .county_source)
+    mapCenterLat = try c.decodeIfPresent(Double.self, forKey: .mapCenterLat)
+      ?? c.decodeIfPresent(Double.self, forKey: .map_center_lat)
+    mapCenterLng = try c.decodeIfPresent(Double.self, forKey: .mapCenterLng)
+      ?? c.decodeIfPresent(Double.self, forKey: .map_center_lng)
+    mapZoom = try c.decodeIfPresent(Double.self, forKey: .mapZoom)
+      ?? c.decodeIfPresent(Double.self, forKey: .map_zoom)
+  }
+}
+
+struct ProspectsPayload: Decodable {
+  let prospects: [ProspectDTO]
+  let summary: ProspectSummaryDTO?
+}
+
+struct ProspectSummaryDTO: Decodable {
+  let total: Int?
+}
+
+struct ProspectDTO: Decodable, Identifiable {
+  let id: String
+  let propId: String?
+  let source: String?
+  let label: String?
+  let countyName: String?
+  let ownerNameSnapshot: String?
+  let situsAddressSnapshot: String?
+  let status: String?
+  let centroidLat: Double?
+  let centroidLng: Double?
+  let marketValueSnapshot: Double?
+  let legalAcreageSnapshot: Double?
+
+  enum CodingKeys: String, CodingKey {
+    case id, label, status, source
+    case propId, prop_id
+    case countyName, county_name
+    case ownerNameSnapshot, owner_name_snapshot
+    case situsAddressSnapshot, situs_address_snapshot
+    case centroidLat, centroid_lat
+    case centroidLng, centroid_lng
+    case marketValueSnapshot, market_value_snapshot
+    case legalAcreageSnapshot, legal_acreage_snapshot
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    propId = try c.decodeIfPresent(String.self, forKey: .propId)
+      ?? c.decodeIfPresent(String.self, forKey: .prop_id)
+    source = try c.decodeIfPresent(String.self, forKey: .source)
+    label = try c.decodeIfPresent(String.self, forKey: .label)
+    countyName = try c.decodeIfPresent(String.self, forKey: .countyName)
+      ?? c.decodeIfPresent(String.self, forKey: .county_name)
+    ownerNameSnapshot = try c.decodeIfPresent(String.self, forKey: .ownerNameSnapshot)
+      ?? c.decodeIfPresent(String.self, forKey: .owner_name_snapshot)
+    situsAddressSnapshot = try c.decodeIfPresent(String.self, forKey: .situsAddressSnapshot)
+      ?? c.decodeIfPresent(String.self, forKey: .situs_address_snapshot)
+    status = try c.decodeIfPresent(String.self, forKey: .status)
+    centroidLat = try c.decodeIfPresent(Double.self, forKey: .centroidLat)
+      ?? c.decodeIfPresent(Double.self, forKey: .centroid_lat)
+    centroidLng = try c.decodeIfPresent(Double.self, forKey: .centroidLng)
+      ?? c.decodeIfPresent(Double.self, forKey: .centroid_lng)
+    marketValueSnapshot = try c.decodeIfPresent(Double.self, forKey: .marketValueSnapshot)
+      ?? c.decodeIfPresent(Double.self, forKey: .market_value_snapshot)
+    legalAcreageSnapshot = try c.decodeIfPresent(Double.self, forKey: .legalAcreageSnapshot)
+      ?? c.decodeIfPresent(Double.self, forKey: .legal_acreage_snapshot)
+  }
+}
+
+struct SaveProspectRequest: Encodable {
+  let source: String
+  let propId: String
+  let countyFips: String?
+  let countyName: String
+  let label: String?
+  let ownerName: String?
+  let situsAddress: String?
+  let situsCity: String?
+  let legalAcreage: Double?
+  let marketValue: Double?
+  let centroidLat: Double?
+  let centroidLng: Double?
+}
+
+struct SaveProspectPayload: Decodable {
+  let prospect: ProspectDTO?
+  let created: Bool?
+  let error: String?
 }
 
 struct SaveFrameRequest: Encodable {
