@@ -42,11 +42,15 @@ struct ResearchMapView: UIViewRepresentable {
       map.styleURL = styleURL
     }
     context.coordinator.mapView = map
+    // MapLibre Native 6.x: singleTapGestureRecognizer is not public.
+    // Fall-through tap after built-in annotation/zoom taps fail (MapLibre docs).
     let tap = UITapGestureRecognizer(
       target: context.coordinator,
       action: #selector(Coordinator.handleTap(_:))
     )
-    tap.require(toFail: map.singleTapGestureRecognizer)
+    for recognizer in map.gestureRecognizers ?? [] where recognizer is UITapGestureRecognizer {
+      tap.require(toFail: recognizer)
+    }
     map.addGestureRecognizer(tap)
     return map
   }
