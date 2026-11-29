@@ -327,24 +327,31 @@ struct ProListingsPanel: View {
   }
 
   private func draftSummary(_ d: MlsPasteParser.Draft) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(d.streetAddress.isEmpty ? "Parsed draft" : d.streetAddress)
+    let pricePart: String? =
+      d.price > 0
+      ? d.price.formatted(.currency(code: "USD").precision(.fractionLength(0)))
+      : nil
+    let bedsPart: String? = d.beds > 0 ? "\(d.beds.clean) bd" : nil
+    let bathsPart: String? = d.baths > 0 ? "\(d.baths.clean) ba" : nil
+    let cadPart: String? = d.cadPropId.isEmpty ? nil : "CAD \(d.cadPropId)"
+    let parts: [String?] = [
+      d.city,
+      d.countyName,
+      pricePart,
+      bedsPart,
+      bathsPart,
+      cadPart,
+    ]
+    let metaLine = parts.compactMap { $0 }.joined(separator: " · ")
+    let title = d.streetAddress.isEmpty ? "Parsed draft" : d.streetAddress
+
+    return VStack(alignment: .leading, spacing: 4) {
+      Text(title)
         .font(StoryHomeType.cardTitle)
         .foregroundStyle(StoryHomeColors.paper)
-      Text(
-        [
-          d.city,
-          d.countyName,
-          d.price > 0 ? d.price.formatted(.currency(code: "USD").precision(.fractionLength(0))) : nil,
-          d.beds > 0 ? "\(d.beds.clean) bd" : nil,
-          d.baths > 0 ? "\(d.baths.clean) ba" : nil,
-          d.cadPropId.isEmpty ? nil : "CAD \(d.cadPropId)",
-        ]
-        .compactMap { $0 }
-        .joined(separator: " · ")
-      )
-      .font(StoryHomeType.meta)
-      .foregroundStyle(StoryHomeColors.muted)
+      Text(metaLine)
+        .font(StoryHomeType.meta)
+        .foregroundStyle(StoryHomeColors.muted)
     }
     .padding(12)
     .background(StoryHomeColors.env2.opacity(0.7))
