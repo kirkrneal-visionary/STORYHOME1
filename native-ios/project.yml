@@ -1,3 +1,5 @@
+# Maintainers: StoryHomeNative.xcodeproj is checked in so Macs can open without Homebrew/XcodeGen.
+# Prefer editing the .xcodeproj when adding sources. Regenerate with xcodegen only if you already have it.
 name: StoryHomeNative
 options:
   bundleIdPrefix: app.storyhome
