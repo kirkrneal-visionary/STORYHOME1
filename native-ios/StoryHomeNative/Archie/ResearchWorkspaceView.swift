@@ -1,5 +1,6 @@
 import CoreLocation
 import SwiftUI
+import UIKit
 
 enum ResearchDestination: String, CaseIterable, Identifiable {
   case property
@@ -44,6 +45,26 @@ enum MapChromePanel: Equatable {
   case tools
 }
 
+/// Web `WorkspaceSheetSnap` — keep map stage tall; desk floats over it.
+enum ResearchSheetSnap: String, CaseIterable, Identifiable {
+  case collapsed
+  case peek
+  case expanded
+  case full
+
+  var id: String { rawValue }
+
+  /// Matches `SNAP_VH` in `src/lib/shi/research-workspace.ts`.
+  var heightFraction: CGFloat {
+    switch self {
+    case .collapsed: return 0.12
+    case .peek: return 0.26
+    case .expanded: return 0.62
+    case .full: return 0.92
+    }
+  }
+}
+
 enum ResearchMapTool: String, CaseIterable, Identifiable {
   case hand
   case measure
@@ -84,13 +105,16 @@ struct ResearchWorkspaceView: View {
   @State private var busy = false
   @State private var savedFrameId: String?
   @State private var cameraFocus: ResearchMapView.CameraFocus?
-  @State private var sheetDetent: PresentationDetent = .medium
+  /// Web `sheetSnap` — overlay desk, not a system `.sheet` (map stays the room).
+  @State private var sheetSnap: ResearchSheetSnap = .peek
   @State private var destination: ResearchDestination = .area
   @State private var propertyDetail: PropertyDetailRow?
   @State private var chromePanel: MapChromePanel?
   @State private var basemap: ResearchBasemap = .street
   @State private var showParcels = true
   @State private var terrain3D = false
+  /// Web Map panel: Terrain accordion (Relief / View height live inside).
+  @State private var terrainExpanded = false
   /// Web Relief slider → MapLibre DEM exaggeration (1…2.2).
   @State private var reliefSlider: Double = 0
   /// Web View height → camera pitch/zoom presentation (0…1).
@@ -141,76 +165,105 @@ struct ResearchWorkspaceView: View {
     measurePoints.count >= 3 ? ResearchMapGeometry.polygonAreaSqMeters(measurePoints) : 0
   }
 
-  var body: some View {
-    ZStack(alignment: .bottom) {
-      ResearchMapView(
-        onParcelPicked: { pick in
-          selected = pick
-          destination = .property
-          propertyDetail = nil
-          sheetPresented = true
-          sheetDetent = .medium
-          Task { await loadProperty(pick) }
-        },
-        cameraFocus: cameraFocus,
-        selectedPropId: selected?.propId,
-        basemap: basemap,
-        showParcels: showParcels,
-        terrain3D: terrain3D,
-        reliefExaggeration: reliefExaggeration,
-        viewHeight: viewHeight,
-        locateRequestID: locateRequestID,
-        styleReloadID: styleReloadID,
-        mapInteractionsEnabled: nav.drawerProgress < 0.05,
-        activeTool: selectedTool,
-        measurePoints: measurePoints,
-        drawPolygon: drawPolygon,
-        onLoadStateChange: { mapLoadState = $0 },
-        onTerrainMeshChange: { terrainMeshWired = $0 },
-        onMeasureTap: { coord in
-          measurePoints.append(coord)
-          measureRedoStack = []
-        },
-        onDrawPolygonSealed: { points in
-          drawPolygon = points
-          toolNote = "Market Frame ready — Save as Market Study uses this drawing."
-          destination = .area
-          sheetPresented = true
-          sheetDetent = .medium
-        },
-        onDrawInProgress: { points in
-          if points.isEmpty { return }
-          toolNote = "Drawing Market Frame…"
-        }
-      )
-      .ignoresSafeArea()
-      .allowsHitTesting(nav.drawerProgress < 0.05)
+  private var chromeHiddenForSheet: Bool {
+    sheetPresented && sheetSnap == .full
+  }
 
-      VStack(spacing: 10) {
-        workspaceBar
-        if propertySearchOpen {
-          propertySearchField
-          propertySearchResults
+  private var toolsDashboardVisible: Bool {
+    chromePanel == .tools || selectedTool != .hand
+  }
+
+  var body: some View {
+    GeometryReader { geo in
+      let deskH = sheetPresented
+        ? deskHeight(for: sheetSnap, viewportH: geo.size.height)
+        : 0
+      ZStack(alignment: .bottom) {
+        ResearchMapView(
+          onParcelPicked: { pick in
+            selected = pick
+            destination = .property
+            propertyDetail = nil
+            chromePanel = nil
+            sheetPresented = true
+            // Web sheetSnapAfterSelect(sheet): collapsed → peek; else keep map.
+            if sheetSnap == .collapsed { sheetSnap = .peek }
+            Task { await loadProperty(pick) }
+          },
+          cameraFocus: cameraFocus,
+          selectedPropId: selected?.propId,
+          basemap: basemap,
+          showParcels: showParcels,
+          terrain3D: terrain3D,
+          reliefExaggeration: reliefExaggeration,
+          viewHeight: viewHeight,
+          locateRequestID: locateRequestID,
+          styleReloadID: styleReloadID,
+          mapInteractionsEnabled: nav.drawerProgress < 0.05,
+          activeTool: selectedTool,
+          measurePoints: measurePoints,
+          drawPolygon: drawPolygon,
+          onLoadStateChange: { mapLoadState = $0 },
+          onTerrainMeshChange: { terrainMeshWired = $0 },
+          onMeasureTap: { coord in
+            measurePoints.append(coord)
+            measureRedoStack = []
+          },
+          onDrawPolygonSealed: { points in
+            drawPolygon = points
+            toolNote = "Market Frame ready — Save as Market Study uses this drawing."
+            destination = .area
+            sheetPresented = true
+            // Web sheetSnapAfterDraw(sheet) → peek so land stays on screen.
+            sheetSnap = .peek
+          },
+          onDrawInProgress: { points in
+            if points.isEmpty { return }
+            toolNote = "Draw a loop · release to seal"
+          }
+        )
+        .ignoresSafeArea()
+        .allowsHitTesting(nav.drawerProgress < 0.05)
+        // Content-sized overlays (not a full-screen VStack) — map keeps pan/draw hits.
+        .overlay(alignment: .top) {
+          VStack(alignment: .leading, spacing: 6) {
+            workspaceBar
+            if propertySearchOpen {
+              propertySearchField
+              propertySearchResults
+            }
+            mapLoadBanner
+          }
+          .padding(.horizontal, 10)
+          .padding(.top, 6)
         }
-        mapLoadBanner
-        if selectedTool == .measure, !measurePoints.isEmpty {
-          measureReadoutBanner
+        .overlay(alignment: .bottom) {
+          if !chromeHiddenForSheet {
+            mapChromeDock
+              .padding(.horizontal, 10)
+              // Web: bottom: calc(var(--sheet-h) + 0.7rem)
+              .padding(.bottom, sheetPresented ? deskH + 10 : 16)
+          }
         }
-        Spacer(minLength: 0)
-        if !(sheetPresented && sheetDetent == .large) {
-          mapChromeDock
+        .overlay(alignment: .bottom) {
+          if sheetPresented {
+            researchDeskOverlay(height: deskH)
+              .transition(.move(edge: .bottom).combined(with: .opacity))
+          }
         }
       }
-      .padding(.horizontal, 12)
-      .padding(.top, 8)
-      .padding(.bottom, sheetPresented ? 8 : 24)
+      .frame(width: geo.size.width, height: geo.size.height)
+      .animation(.easeOut(duration: 0.28), value: sheetSnap)
+      .animation(.easeOut(duration: 0.28), value: sheetPresented)
     }
+    .ignoresSafeArea(edges: .bottom)
     .onChange(of: externalCameraNonce) { _, nonce in
       guard nonce != appliedExternalNonce, let focus = externalCameraFocus else { return }
       appliedExternalNonce = nonce
       cameraFocus = focus
-      // Keep selection context; only tuck the desk so the map is visible.
-      sheetPresented = false
+      // Keep selection context; tuck desk so the map is visible.
+      sheetSnap = .collapsed
+      chromePanel = nil
       status = "Opened on map."
     }
     .onChange(of: nav.researchChromeEpoch) { _, epoch in
@@ -221,9 +274,16 @@ struct ResearchWorkspaceView: View {
       propertySearchOpen = false
     }
     .onChange(of: nav.drawerProgress) { _, progress in
-      // Drawer must be tappable — system sheet otherwise covers Home.
-      if progress > 0.05, sheetPresented {
+      // Drawer must be tappable — desk overlay otherwise covers Home.
+      if progress > 0.05 {
         sheetPresented = false
+        chromePanel = nil
+      }
+    }
+    .onChange(of: sheetSnap) { _, snap in
+      // Web mapChromeHiddenForSnap(full).
+      if snap == .full {
+        chromePanel = nil
       }
     }
     .onChange(of: destination) { _, dest in
@@ -236,30 +296,29 @@ struct ResearchWorkspaceView: View {
       Button("Open Prospects") { onOpenProspect() }
       Button("Cancel", role: .cancel) {}
     }
-    .sheet(isPresented: $sheetPresented) {
-      researchSheet
-        .presentationDetents([.fraction(0.18), .medium, .large], selection: $sheetDetent)
-        .presentationDragIndicator(.visible)
-        .presentationBackground(StoryHomeColors.env1)
-        .presentationCornerRadius(StoryHomeRadius.sheet)
-        .interactiveDismissDisabled(false)
-      // Intentionally do NOT clear selected/property on sheet dismiss —
-      // preserve parcel context across Collapse / desk tuck (web peek).
-    }
   }
 
-  /// Web `ShiWorkspaceBar`: ‹ Back · Search property or area · ⋯
+  /// Web `sheetHeightPx` — collapsed floor ~56pt; never taller than 94%.
+  private func deskHeight(for snap: ResearchSheetSnap, viewportH: CGFloat) -> CGFloat {
+    let h = max(320, viewportH)
+    let raw = (h * snap.heightFraction).rounded()
+    let minH: CGFloat = snap == .collapsed ? 56 : 72
+    let maxH = (h * 0.94).rounded()
+    return min(maxH, max(minH, raw))
+  }
+
+  /// Web `ShiWorkspaceBar`: ‹ Back · Search property or area · ⋯ (phone denser bar).
   private var workspaceBar: some View {
-    HStack(spacing: 8) {
+    HStack(spacing: 6) {
       Button(action: backFromResearch) {
-        Text("‹ Back")
+        Text("‹ BACK")
           .font(StoryHomeType.monoSection)
-          .tracking(1.2)
+          .tracking(1.0)
           .foregroundStyle(StoryHomeColors.gold)
-          .padding(.horizontal, 12)
-          .frame(minHeight: 44)
+          .padding(.horizontal, 10)
+          .frame(minHeight: 36)
           .background(StoryHomeColors.env1.opacity(0.82))
-          .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+          .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
       }
       .buttonStyle(.plain)
       .accessibilityLabel("Back")
@@ -267,28 +326,28 @@ struct ResearchWorkspaceView: View {
       Button {
         propertySearchOpen.toggle()
       } label: {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
           Image(systemName: "magnifyingglass")
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(StoryHomeColors.gold)
           Text("Search property or area")
-            .font(.system(size: 13))
+            .font(.system(size: 12))
             .foregroundStyle(StoryHomeColors.paper.opacity(0.85))
             .lineLimit(1)
           Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .frame(maxWidth: .infinity)
-        .frame(minHeight: 44)
+        .frame(minHeight: 36)
         .background(StoryHomeColors.env1.opacity(0.82))
         .overlay {
-          RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous)
+          RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous)
             .stroke(
               propertySearchOpen ? StoryHomeColors.gold.opacity(0.7) : StoryHomeColors.gold.opacity(0.35),
               lineWidth: 1
             )
         }
-        .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
       }
       .buttonStyle(.plain)
 
@@ -296,11 +355,11 @@ struct ResearchWorkspaceView: View {
         workspaceMenuOpen = true
       } label: {
         Image(systemName: "ellipsis")
-          .font(.system(size: 15, weight: .bold))
+          .font(.system(size: 14, weight: .bold))
           .foregroundStyle(StoryHomeColors.gold)
-          .frame(width: 44, height: 44)
+          .frame(width: 36, height: 36)
           .background(StoryHomeColors.env1.opacity(0.82))
-          .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+          .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
       }
       .buttonStyle(.plain)
       .accessibilityLabel("Workspace menu")
@@ -443,271 +502,303 @@ struct ResearchWorkspaceView: View {
     }
   }
 
+  /// Web `data-map-chrome-dock`: Map panel + Tools dashboard + Map/Tools/Locate actions.
   private var mapChromeDock: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: 6) {
       if chromePanel == .map {
         mapStylePanel
       }
-      if chromePanel == .tools {
+      if toolsDashboardVisible {
         toolsPanel
       }
-      HStack(spacing: 8) {
-        chromeButton("Map", active: chromePanel == .map) {
-          chromePanel = chromePanel == .map ? nil : .map
-        }
-        chromeButton("Tools", active: chromePanel == .tools) {
-          chromePanel = chromePanel == .tools ? nil : .tools
-        }
-        Button {
-          locateRequestID += 1
-          status = nil
-        } label: {
-          Label("Locate", systemImage: "location.north.line")
-            .font(StoryHomeType.monoSection)
-            .labelStyle(.titleAndIcon)
-            .foregroundStyle(StoryHomeColors.paper)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 40)
-            .background(StoryHomeColors.env1.opacity(0.88))
-            .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        Button {
-          if selected == nil {
-            destination = .area
+      if let toolNote, selectedTool != .hand {
+        Text(toolNote.uppercased())
+          .font(StoryHomeType.monoSection)
+          .tracking(0.6)
+          .foregroundStyle(StoryHomeColors.navy)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 5)
+          .background(StoryHomeColors.paper.opacity(0.95))
+          .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+      }
+      HStack {
+        Spacer(minLength: 0)
+        HStack(spacing: 2) {
+          chromeButton("Map", active: chromePanel == .map, compact: true) {
+            toggleChromePanel(.map)
           }
-          sheetPresented = true
-          if sheetDetent == .fraction(0.18) {
-            sheetDetent = .medium
+          chromeButton(
+            "Tools",
+            active: chromePanel == .tools || selectedTool != .hand,
+            compact: true
+          ) {
+            toggleChromePanel(.tools)
           }
-        } label: {
-          Text("DESK")
-            .font(StoryHomeType.monoSection)
-            .foregroundStyle(StoryHomeColors.gold)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 40)
-            .background(StoryHomeColors.navy.opacity(0.92))
-            .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+          Button {
+            locateRequestID += 1
+            status = nil
+          } label: {
+            Image(systemName: "location.north.line")
+              .font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(StoryHomeColors.paper)
+              .frame(minWidth: 32, minHeight: 32)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Locate")
+
+          if !sheetPresented {
+            Button {
+              if selected == nil { destination = .area }
+              sheetPresented = true
+              sheetSnap = .peek
+            } label: {
+              Text("DESK")
+                .font(StoryHomeType.monoSection)
+                .tracking(0.6)
+                .foregroundStyle(StoryHomeColors.gold)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 32)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open research desk")
+          }
         }
-        .buttonStyle(.plain)
+        .padding(3)
+        .background(StoryHomeColors.env1.opacity(0.88))
+        .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+        Spacer(minLength: 0)
       }
     }
   }
 
+  /// Web `data-map-panel="map"` — dense Map style + Overlays; Terrain expands Relief/View height.
   private var mapStylePanel: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("MAP STYLE")
-        .font(StoryHomeType.monoSection)
-        .tracking(1.2)
-        .foregroundStyle(StoryHomeColors.gold)
-      HStack(spacing: 6) {
-        ForEach(ResearchBasemap.allCases) { mode in
-          chromeButton(mode.label, active: basemap == mode) {
-            basemap = mode
+    ScrollView {
+      VStack(alignment: .leading, spacing: 6) {
+        Text("MAP STYLE")
+          .font(StoryHomeType.monoSection)
+          .tracking(1.2)
+          .foregroundStyle(StoryHomeColors.gold)
+        FlowToolRow {
+          ForEach(ResearchBasemap.allCases) { mode in
+            chromeButton(mode.label, active: basemap == mode, compact: true) {
+              basemap = mode
+            }
           }
         }
-      }
-      Text("OVERLAYS")
-        .font(StoryHomeType.monoSection)
-        .tracking(1.2)
-        .foregroundStyle(StoryHomeColors.gold)
-        .padding(.top, 4)
-      HStack(spacing: 6) {
-        chromeButton("Terrain", active: terrain3D) {
-          terrain3D = true
+        Text("OVERLAYS")
+          .font(StoryHomeType.monoSection)
+          .tracking(1.2)
+          .foregroundStyle(StoryHomeColors.gold)
+          .padding(.top, 2)
+        FlowToolRow {
+          chromeButton("Terrain", active: terrainExpanded, compact: true) {
+            terrainExpanded.toggle()
+            if terrainExpanded { terrain3D = true }
+          }
+          HStack(spacing: 0) {
+            chromeButton("2D", active: !terrain3D, compact: true) {
+              terrain3D = false
+            }
+            chromeButton("3D", active: terrain3D, compact: true) {
+              terrain3D = true
+              terrainExpanded = true
+            }
+          }
+          .background(StoryHomeColors.env2.opacity(0.55))
+          .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+          chromeButton("Parcels", active: showParcels, compact: true) {
+            showParcels.toggle()
+          }
         }
-        chromeButton("2D", active: !terrain3D) { terrain3D = false }
-        chromeButton("3D", active: terrain3D) { terrain3D = true }
-        chromeButton("Parcels", active: showParcels) { showParcels.toggle() }
-      }
-      if terrain3D {
-        VStack(alignment: .leading, spacing: 6) {
-          Text("RELIEF")
-            .font(StoryHomeType.monoMeta)
-            .foregroundStyle(StoryHomeColors.gold)
-          Text("Natural ──── Enhanced")
-            .font(StoryHomeType.caption)
-            .foregroundStyle(StoryHomeColors.muted)
-          Slider(value: $reliefSlider, in: 0...1)
-            .tint(StoryHomeColors.gold)
-          Text("VIEW HEIGHT")
-            .font(StoryHomeType.monoMeta)
-            .foregroundStyle(StoryHomeColors.gold)
-            .padding(.top, 4)
-          Text("Low ──── High")
-            .font(StoryHomeType.caption)
-            .foregroundStyle(StoryHomeColors.muted)
-          Slider(value: $viewHeight, in: 0...1)
-            .tint(StoryHomeColors.gold)
-          Text("Mapped elevation — not a survey.")
-            .font(StoryHomeType.caption)
-            .foregroundStyle(StoryHomeColors.muted)
-            .padding(.top, 2)
-          Text(
-            terrainMeshWired
-              ? "DEM mesh on — Relief changes land shape; View height changes camera only."
-              : "Pitch only so far — DEM mesh did not wire. Relief will not reshape land until mesh loads."
-          )
-            .font(StoryHomeType.caption)
-            .foregroundStyle(terrainMeshWired ? StoryHomeColors.muted : StoryHomeColors.gold)
-            .padding(.top, 2)
+        if terrainExpanded, terrain3D {
+          VStack(alignment: .leading, spacing: 4) {
+            compactSlider(title: "Relief", value: $reliefSlider)
+            compactSlider(title: "View height", value: $viewHeight)
+            Text(
+              terrainMeshWired
+                ? "Mapped elevation — not a survey."
+                : "Pitch only so far — Relief waits on DEM mesh."
+            )
+            .font(StoryHomeType.monoSection)
+            .foregroundStyle(terrainMeshWired ? StoryHomeColors.navy.opacity(0.8) : StoryHomeColors.navy)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(StoryHomeColors.paper.opacity(0.95))
+            .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+          }
+          .padding(.top, 2)
         }
-        .padding(.top, 4)
       }
-      Text("Relief changes DEM mesh exaggeration. View height changes camera pitch (presentation only). Rotate and tilt stay on in 3D.")
-        .font(StoryHomeType.caption)
-        .foregroundStyle(StoryHomeColors.muted)
+      .padding(8)
     }
-    .padding(10)
     .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(maxHeight: UIScreen.main.bounds.height * 0.42)
     .background(StoryHomeColors.env1.opacity(0.92))
     .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
   }
 
+  /// Web `data-map-panel="tools"` / `data-map-draw-tools` — Hand · Measure · Draw + inline units.
   private var toolsPanel: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("TOOLS")
-        .font(StoryHomeType.monoSection)
-        .tracking(1.2)
-        .foregroundStyle(StoryHomeColors.gold)
-      HStack(spacing: 6) {
+    VStack(alignment: .leading, spacing: 4) {
+      FlowToolRow {
         ForEach(ResearchMapTool.allCases) { tool in
           Button {
             selectTool(tool)
           } label: {
-            Label(tool.label, systemImage: tool.systemImage)
-              .font(StoryHomeType.monoSection)
-              .labelStyle(.titleAndIcon)
-              .foregroundStyle(
-                selectedTool == tool ? StoryHomeColors.gold : StoryHomeColors.paper.opacity(0.75)
-              )
-              .padding(.horizontal, 10)
-              .frame(minHeight: 40)
-              .background(selectedTool == tool ? StoryHomeColors.navy : StoryHomeColors.env2.opacity(0.9))
-              .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+            HStack(spacing: 4) {
+              Image(systemName: tool.systemImage)
+                .font(.system(size: 12, weight: .semibold))
+              Text(tool.label)
+                .font(StoryHomeType.monoSection)
+                .tracking(0.4)
+            }
+            .foregroundStyle(
+              selectedTool == tool ? StoryHomeColors.gold : StoryHomeColors.paper.opacity(0.85)
+            )
+            .padding(.horizontal, 8)
+            .frame(minHeight: 32)
+            .background(selectedTool == tool ? StoryHomeColors.navy : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
           }
           .buttonStyle(.plain)
         }
+
+        if selectedTool == .measure {
+          measureInlineControls
+        } else if selectedTool == .draw {
+          drawInlineControls
+        } else if selectedTool != .hand {
+          measureChromeButton("Cancel", enabled: true, systemImage: "xmark") {
+            selectTool(.hand)
+          }
+        }
       }
 
-      if selectedTool == .measure {
-        measureControls
-      } else if selectedTool == .draw {
-        drawControls
-      }
-
-      if let toolNote {
-        Text(toolNote)
-          .font(StoryHomeType.caption)
-          .foregroundStyle(StoryHomeColors.muted)
+      if selectedTool == .measure, measurePoints.count >= 2 {
+        Text(measureInlineReadout)
+          .font(StoryHomeType.monoSection)
+          .foregroundStyle(StoryHomeColors.paper.opacity(0.9))
+          .padding(.horizontal, 4)
       }
     }
-    .padding(10)
+    .padding(6)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(StoryHomeColors.env1.opacity(0.92))
     .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
   }
 
-  private var measureControls: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 8) {
-        measureChromeButton("Undo", enabled: !measurePoints.isEmpty) {
-          if let last = measurePoints.popLast() {
-            measureRedoStack.append(last)
-          }
-        }
-        measureChromeButton("Redo", enabled: !measureRedoStack.isEmpty) {
-          if let next = measureRedoStack.popLast() {
-            measurePoints.append(next)
-          }
-        }
-        measureChromeButton("Clear", enabled: !measurePoints.isEmpty) {
-          measurePoints = []
-          measureRedoStack = []
-        }
+  private var measureInlineReadout: String {
+    var parts = [
+      ResearchMapGeometry.formatDistance(measureDistanceMeters, unit: distanceUnit)
+    ]
+    if measurePoints.count >= 3 {
+      parts.append(ResearchMapGeometry.formatArea(measureAreaSqMeters, unit: areaUnit))
+    }
+    return parts.joined(separator: " · ")
+  }
+
+  @ViewBuilder
+  private var measureInlineControls: some View {
+    Menu {
+      ForEach(ResearchDistanceUnit.allCases) { unit in
+        Button(unit.label) { distanceUnit = unit }
       }
-      HStack(spacing: 8) {
-        Text("Distance")
-          .font(StoryHomeType.monoMeta)
-          .foregroundStyle(StoryHomeColors.muted)
-        ForEach(ResearchDistanceUnit.allCases) { unit in
-          chromeButton(unit.label, active: distanceUnit == unit) {
-            distanceUnit = unit
-          }
-        }
+    } label: {
+      Text(distanceUnit.label.uppercased())
+        .font(StoryHomeType.monoSection)
+        .foregroundStyle(StoryHomeColors.paper.opacity(0.85))
+        .padding(.horizontal, 6)
+        .frame(minHeight: 32)
+    }
+    Menu {
+      ForEach(ResearchAreaUnit.allCases) { unit in
+        Button(unit.label) { areaUnit = unit }
       }
-      HStack(spacing: 8) {
-        Text("Area")
-          .font(StoryHomeType.monoMeta)
-          .foregroundStyle(StoryHomeColors.muted)
-        ForEach(ResearchAreaUnit.allCases) { unit in
-          chromeButton(unit.label, active: areaUnit == unit) {
-            areaUnit = unit
-          }
-        }
+    } label: {
+      Text(areaUnit.label.uppercased())
+        .font(StoryHomeType.monoSection)
+        .foregroundStyle(StoryHomeColors.paper.opacity(0.85))
+        .padding(.horizontal, 6)
+        .frame(minHeight: 32)
+    }
+    measureChromeButton("Undo", enabled: !measurePoints.isEmpty, systemImage: "arrow.uturn.backward") {
+      if let last = measurePoints.popLast() {
+        measureRedoStack.append(last)
       }
-      Text("Tap the map to place points. Three or more points also show area.")
-        .font(StoryHomeType.caption)
-        .foregroundStyle(StoryHomeColors.muted)
+    }
+    measureChromeButton("Redo", enabled: !measureRedoStack.isEmpty, systemImage: "arrow.uturn.forward") {
+      if let next = measureRedoStack.popLast() {
+        measurePoints.append(next)
+      }
+    }
+    measureChromeButton("Clear", enabled: !measurePoints.isEmpty || !measureRedoStack.isEmpty, systemImage: "xmark") {
+      measurePoints = []
+      measureRedoStack = []
     }
   }
 
-  private var drawControls: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 8) {
-        measureChromeButton("Clear frame", enabled: !drawPolygon.isEmpty) {
-          drawPolygon = []
-          toolNote = "Draw a loop with one finger, then release to seal."
-        }
-        if drawPolygon.count >= 3 {
-          Button {
-            Task { await saveStudy(fromDraw: true) }
-          } label: {
-            Text(busy ? "Saving…" : "Save Market Study")
-              .font(StoryHomeType.monoSection)
-              .foregroundStyle(StoryHomeColors.navy)
-              .padding(.horizontal, 12)
-              .frame(minHeight: 40)
-              .background(StoryHomeColors.gold)
-              .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
-          }
-          .buttonStyle(.plain)
-          .disabled(busy)
-        }
+  @ViewBuilder
+  private var drawInlineControls: some View {
+    measureChromeButton("Clear", enabled: !drawPolygon.isEmpty, systemImage: "xmark") {
+      drawPolygon = []
+      toolNote = "Hold and draw · loop back to start to seal"
+    }
+    if drawPolygon.count >= 3 {
+      Button {
+        Task { await saveStudy(fromDraw: true) }
+      } label: {
+        Text(busy ? "Saving…" : "Save")
+          .font(StoryHomeType.monoSection)
+          .foregroundStyle(StoryHomeColors.navy)
+          .padding(.horizontal, 10)
+          .frame(minHeight: 32)
+          .background(StoryHomeColors.gold)
+          .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
       }
-      Text("One finger draws the Market Frame. Pinch still zooms. Release to seal.")
-        .font(StoryHomeType.caption)
-        .foregroundStyle(StoryHomeColors.muted)
+      .buttonStyle(.plain)
+      .disabled(busy)
     }
   }
 
-  private var measureReadoutBanner: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text("Distance: \(ResearchMapGeometry.formatDistance(measureDistanceMeters, unit: distanceUnit))")
-        .font(StoryHomeType.control)
-        .fontWeight(.semibold)
-        .foregroundStyle(StoryHomeColors.paper)
-      if measurePoints.count >= 3 {
-        Text("Area: \(ResearchMapGeometry.formatArea(measureAreaSqMeters, unit: areaUnit))")
-          .font(StoryHomeType.meta)
-          .foregroundStyle(StoryHomeColors.gold)
-      }
-    }
-    .padding(10)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(StoryHomeColors.env1.opacity(0.92))
-    .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
-  }
-
-  private func measureChromeButton(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
+  private func compactSlider(title: String, value: Binding<Double>) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
       Text(title)
         .font(StoryHomeType.monoSection)
-        .foregroundStyle(enabled ? StoryHomeColors.gold : StoryHomeColors.muted)
-        .padding(.horizontal, 12)
-        .frame(minHeight: 40)
-        .background(StoryHomeColors.env2.opacity(0.9))
-        .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+        .foregroundStyle(StoryHomeColors.navy.opacity(0.85))
+      Slider(value: value, in: 0...1)
+        .tint(StoryHomeColors.navy)
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 5)
+    .background(StoryHomeColors.paper.opacity(0.95))
+    .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+  }
+
+  private func measureChromeButton(
+    _ title: String,
+    enabled: Bool,
+    systemImage: String? = nil,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Group {
+        if let systemImage {
+          Image(systemName: systemImage)
+            .font(.system(size: 12, weight: .semibold))
+            .accessibilityLabel(title)
+        } else {
+          Text(title.uppercased())
+            .font(StoryHomeType.monoSection)
+            .tracking(0.4)
+        }
+      }
+      .foregroundStyle(enabled ? StoryHomeColors.gold : StoryHomeColors.muted)
+      .padding(.horizontal, systemImage == nil ? 8 : 6)
+      .frame(minWidth: 32, minHeight: 32)
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .disabled(!enabled)
@@ -719,109 +810,194 @@ struct ResearchWorkspaceView: View {
     case .hand:
       toolNote = nil
     case .measure:
-      toolNote = "Tap points to measure. Undo / Redo / Clear stay in Measure."
+      toolNote = measurePoints.isEmpty
+        ? "Tap precise ends · undo/redo · X clears"
+        : "Tap next point · undo/redo · X clears"
       chromePanel = .tools
+      collapseSheetForTools()
     case .draw:
-      toolNote = "Draw a Market Frame with one finger, then Save as Market Study."
+      toolNote = "Hold and draw · loop back to start to seal"
       chromePanel = .tools
+      collapseSheetForTools()
     }
   }
 
-  private func chromeButton(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+  private func toggleChromePanel(_ panel: MapChromePanel) {
+    if chromePanel == panel {
+      chromePanel = nil
+      if panel == .tools, selectedTool != .hand {
+        selectedTool = .hand
+        toolNote = nil
+      }
+      return
+    }
+    chromePanel = panel
+    collapseSheetForTools()
+  }
+
+  /// Prefer collapsed so tool boxes + map modes leave the map full-screen (web).
+  private func collapseSheetForTools() {
+    guard sheetPresented else { return }
+    // Web keeps land visible while Map/Tools dashboards are open.
+    if sheetSnap != .collapsed {
+      sheetSnap = .collapsed
+    }
+  }
+
+  private func chromeButton(
+    _ title: String,
+    active: Bool,
+    compact: Bool = false,
+    action: @escaping () -> Void
+  ) -> some View {
     Button(action: action) {
       Text(title.uppercased())
         .font(StoryHomeType.monoSection)
-        .tracking(0.8)
-        .foregroundStyle(active ? StoryHomeColors.gold : StoryHomeColors.paper.opacity(0.75))
-        .padding(.horizontal, 12)
-        .frame(minHeight: 40)
-        .background(active ? StoryHomeColors.navy : StoryHomeColors.env1.opacity(0.88))
+        .tracking(compact ? 0.5 : 0.8)
+        .foregroundStyle(active ? StoryHomeColors.gold : StoryHomeColors.paper.opacity(0.8))
+        .padding(.horizontal, compact ? 8 : 10)
+        .frame(minHeight: compact ? 32 : 36)
+        .background(active ? StoryHomeColors.navy : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
     }
     .buttonStyle(.plain)
   }
 
-  private var researchSheet: some View {
+  /// Web `ShiResearchBottomSheet` — absolute desk over the map stage (not UIKit sheet).
+  private func researchDeskOverlay(height: CGFloat) -> some View {
     VStack(spacing: 0) {
-      HStack(spacing: 8) {
-        Button {
-          sheetDetent = .fraction(0.18)
-        } label: {
-          Text("Collapse")
-            .font(StoryHomeType.monoSection)
-            .foregroundStyle(StoryHomeColors.gold)
-            .padding(.horizontal, 10)
-            .frame(minHeight: 36)
-            .background(StoryHomeColors.env2.opacity(0.8))
-            .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Collapse research panel")
-
-        Button {
-          if sheetDetent == .fraction(0.18) || sheetDetent == .medium {
-            sheetDetent = sheetDetent == .fraction(0.18) ? .medium : .large
-          } else {
-            sheetDetent = .large
+      VStack(spacing: 4) {
+        Capsule()
+          .fill(StoryHomeColors.paper.opacity(0.45))
+          .frame(width: 48, height: 6)
+          .padding(.top, 8)
+        HStack(spacing: 6) {
+          Button {
+            sheetSnap = .collapsed
+            chromePanel = nil
+          } label: {
+            Text("COLLAPSE")
+              .font(.system(size: 9, weight: .bold, design: .monospaced))
+              .tracking(1.4)
+              .foregroundStyle(StoryHomeColors.gold)
           }
-        } label: {
-          Text(sheetDetent == .large ? "Full" : "Expand")
-            .font(StoryHomeType.monoSection)
-            .foregroundStyle(StoryHomeColors.gold)
-            .padding(.horizontal, 10)
-            .frame(minHeight: 36)
-            .background(StoryHomeColors.env2.opacity(0.8))
-            .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Expand research panel")
+          .buttonStyle(.plain)
+          .accessibilityLabel("Collapse research panel")
 
-        Spacer()
+          Text("·")
+            .font(.system(size: 9, weight: .bold, design: .monospaced))
+            .foregroundStyle(StoryHomeColors.paper.opacity(0.45))
+
+          Button {
+            // Web: collapsed/peek → expanded; expanded → full; full → expanded.
+            switch sheetSnap {
+            case .collapsed, .peek:
+              sheetSnap = .expanded
+            case .expanded:
+              sheetSnap = .full
+            case .full:
+              sheetSnap = .expanded
+            }
+          } label: {
+            Text(sheetSnap == .full || sheetSnap == .expanded ? "FULL" : "EXPAND")
+              .font(.system(size: 9, weight: .bold, design: .monospaced))
+              .tracking(1.4)
+              .foregroundStyle(StoryHomeColors.gold)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Expand research panel")
+        }
       }
-      .padding(.horizontal, 16)
-      .padding(.top, 8)
+      .frame(maxWidth: .infinity)
+      .contentShape(Rectangle())
+      .gesture(
+        DragGesture(minimumDistance: 8)
+          .onEnded { value in
+            // Web snapFromDelta: drag down collapses, drag up expands.
+            if value.translation.height > 48 {
+              stepSheetSnap(delta: -1)
+            } else if value.translation.height < -48 {
+              stepSheetSnap(delta: 1)
+            }
+          }
+      )
 
       ResearchDestinationNav(active: $destination)
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+        .padding(.bottom, 4)
 
-      if sheetDetent == .fraction(0.18) {
-        compactPreview
-          .padding(.horizontal, 20)
-          .padding(.bottom, 16)
-      } else {
-        ScrollView {
-          destinationBody
-            .padding(.horizontal, 20)
-            .padding(.top, 4)
-            .padding(.bottom, 40)
+      Group {
+        if sheetSnap == .collapsed || sheetSnap == .peek {
+          compactPreview
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+        } else {
+          ScrollView {
+            destinationBody
+              .padding(.horizontal, 16)
+              .padding(.top, 4)
+              .padding(.bottom, 28)
+          }
         }
       }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    .frame(maxWidth: .infinity)
+    .frame(height: height, alignment: .top)
+    .background(StoryHomeColors.env1.opacity(0.96))
+    .clipShape(
+      UnevenRoundedRectangle(
+        topLeadingRadius: StoryHomeRadius.sheet,
+        bottomLeadingRadius: 0,
+        bottomTrailingRadius: 0,
+        topTrailingRadius: StoryHomeRadius.sheet,
+        style: .continuous
+      )
+    )
+    .overlay(alignment: .top) {
+      // Keep a hairline so the desk reads as glass chrome, not a system sheet card.
+      Rectangle()
+        .fill(StoryHomeColors.hairline)
+        .frame(height: 1)
+        .opacity(0.35)
     }
   }
 
+  private func stepSheetSnap(delta: Int) {
+    let order = ResearchSheetSnap.allCases
+    guard let idx = order.firstIndex(of: sheetSnap) else { return }
+    let next = min(order.count - 1, max(0, idx + delta))
+    sheetSnap = order[next]
+  }
+
   private var compactPreview: some View {
-    Group {
+    VStack(alignment: .leading, spacing: 2) {
       if destination == .property, let property {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(property.ownerName ?? "Owner not listed")
-            .font(StoryHomeType.uiSemibold)
-            .foregroundStyle(StoryHomeColors.paper)
-            .lineLimit(1)
-          Text(compactMeta(property))
-            .font(StoryHomeType.caption)
-            .foregroundStyle(StoryHomeColors.muted)
-            .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-      } else {
-        Text("Drag up for \(destination.label)")
-          .font(StoryHomeType.meta)
+        Text(property.ownerName ?? "Owner not listed")
+          .font(StoryHomeType.uiSemibold)
+          .foregroundStyle(StoryHomeColors.paper)
+          .lineLimit(1)
+        Text(compactMeta(property))
+          .font(StoryHomeType.caption)
           .foregroundStyle(StoryHomeColors.muted)
-          .frame(maxWidth: .infinity, alignment: .leading)
+          .lineLimit(1)
+      } else {
+        // Web peek header: destination title + Area idle subtitle.
+        Text(destination.label)
+          .font(StoryHomeType.uiSemibold)
+          .foregroundStyle(StoryHomeColors.paper)
+        Text(
+          destination == .area
+            ? "County or Market Frame"
+            : "Drag up for \(destination.label)"
+        )
+          .font(StoryHomeType.caption)
+          .foregroundStyle(StoryHomeColors.muted)
+          .lineLimit(1)
       }
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   @ViewBuilder
@@ -1316,7 +1492,7 @@ struct ResearchWorkspaceView: View {
   private func detailRow(_ row: PropertyDetailRow) -> some View {
     Button {
       propertyDetail = row
-      sheetDetent = .large
+      sheetSnap = .full
     } label: {
       HStack {
         Text(row.label)
@@ -1415,7 +1591,7 @@ struct ResearchWorkspaceView: View {
     propertySearchHits = []
     cameraFocus = .init(latitude: lat, longitude: lng, zoom: 15)
     sheetPresented = true
-    sheetDetent = .medium
+    sheetSnap = .peek
     Task { await loadProperty(pick) }
   }
 
@@ -1657,6 +1833,63 @@ struct ResearchWorkspaceView: View {
   }
 }
 
+/// Web flex-wrap tool strip for Map/Tools dashboard chips.
+private struct FlowToolRow<Content: View>: View {
+  var spacing: CGFloat = 4
+  @ViewBuilder var content: () -> Content
+
+  var body: some View {
+    FlowLayout(spacing: spacing) {
+      content()
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+private struct FlowLayout: Layout {
+  var spacing: CGFloat = 4
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let maxWidth = proposal.width ?? .infinity
+    var x: CGFloat = 0
+    var y: CGFloat = 0
+    var rowHeight: CGFloat = 0
+    var height: CGFloat = 0
+    for sub in subviews {
+      let size = sub.sizeThatFits(.unspecified)
+      if x > 0, x + size.width > maxWidth {
+        x = 0
+        y += rowHeight + spacing
+        rowHeight = 0
+      }
+      rowHeight = max(rowHeight, size.height)
+      x += size.width + spacing
+      height = max(height, y + rowHeight)
+    }
+    return CGSize(width: maxWidth.isFinite ? maxWidth : x, height: height)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    var x = bounds.minX
+    var y = bounds.minY
+    var rowHeight: CGFloat = 0
+    for sub in subviews {
+      let size = sub.sizeThatFits(.unspecified)
+      if x > bounds.minX, x + size.width > bounds.maxX {
+        x = bounds.minX
+        y += rowHeight + spacing
+        rowHeight = 0
+      }
+      sub.place(
+        at: CGPoint(x: x, y: y),
+        proposal: ProposedViewSize(width: size.width, height: size.height)
+      )
+      rowHeight = max(rowHeight, size.height)
+      x += size.width + spacing
+    }
+  }
+}
+
 private struct ResearchDestinationNav: View {
   @Binding var active: ResearchDestination
 
@@ -1670,7 +1903,7 @@ private struct ResearchDestinationNav: View {
             .font(StoryHomeType.monoSection)
             .tracking(0.6)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 40)
+            .frame(minHeight: 34)
             .foregroundStyle(
               active == dest ? StoryHomeColors.gold : StoryHomeColors.paper.opacity(0.7)
             )
