@@ -1,3 +1,4 @@
+import CoreLocation
 import SwiftUI
 
 enum ResearchDestination: String, CaseIterable, Identifiable {
@@ -113,6 +114,11 @@ struct ResearchWorkspaceView: View {
   @State private var housingStatus: String?
   @State private var selectedTool: ResearchMapTool = .hand
   @State private var toolNote: String?
+  @State private var measurePoints: [CLLocationCoordinate2D] = []
+  @State private var measureRedoStack: [CLLocationCoordinate2D] = []
+  @State private var distanceUnit: ResearchDistanceUnit = .feet
+  @State private var areaUnit: ResearchAreaUnit = .acres
+  @State private var drawPolygon: [CLLocationCoordinate2D] = []
   @State private var propertySearchOpen = false
   @State private var propertySearchQuery = ""
   @State private var propertySearchBusy = false
@@ -125,6 +131,14 @@ struct ResearchWorkspaceView: View {
 
   private var reliefExaggeration: Double {
     1.0 + reliefSlider * (2.2 - 1.0)
+  }
+
+  private var measureDistanceMeters: Double {
+    ResearchMapGeometry.pathLengthMeters(measurePoints)
+  }
+
+  private var measureAreaSqMeters: Double {
+    measurePoints.count >= 3 ? ResearchMapGeometry.polygonAreaSqMeters(measurePoints) : 0
   }
 
   var body: some View {
@@ -148,8 +162,26 @@ struct ResearchWorkspaceView: View {
         locateRequestID: locateRequestID,
         styleReloadID: styleReloadID,
         mapInteractionsEnabled: nav.drawerProgress < 0.05,
+        activeTool: selectedTool,
+        measurePoints: measurePoints,
+        drawPolygon: drawPolygon,
         onLoadStateChange: { mapLoadState = $0 },
-        onTerrainMeshChange: { terrainMeshWired = $0 }
+        onTerrainMeshChange: { terrainMeshWired = $0 },
+        onMeasureTap: { coord in
+          measurePoints.append(coord)
+          measureRedoStack = []
+        },
+        onDrawPolygonSealed: { points in
+          drawPolygon = points
+          toolNote = "Market Frame ready — Save as Market Study uses this drawing."
+          destination = .area
+          sheetPresented = true
+          sheetDetent = .medium
+        },
+        onDrawInProgress: { points in
+          if points.isEmpty { return }
+          toolNote = "Drawing Market Frame…"
+        }
       )
       .ignoresSafeArea()
       .allowsHitTesting(nav.drawerProgress < 0.05)
@@ -161,6 +193,9 @@ struct ResearchWorkspaceView: View {
           propertySearchResults
         }
         mapLoadBanner
+        if selectedTool == .measure, !measurePoints.isEmpty {
+          measureReadoutBanner
+        }
         Spacer(minLength: 0)
         if !(sheetPresented && sheetDetent == .large) {
           mapChromeDock
@@ -538,15 +573,7 @@ struct ResearchWorkspaceView: View {
       HStack(spacing: 6) {
         ForEach(ResearchMapTool.allCases) { tool in
           Button {
-            selectedTool = tool
-            switch tool {
-            case .hand:
-              toolNote = nil
-            case .measure:
-              toolNote = "Measure (in/ft/yd/mi + sq ft/acres) lands with freehand Draw. Hand is on."
-            case .draw:
-              toolNote = "Freehand Draw Market Frame is a follow-up. Save as Market Study still works from a selected parcel."
-            }
+            selectTool(tool)
           } label: {
             Label(tool.label, systemImage: tool.systemImage)
               .font(StoryHomeType.monoSection)
@@ -562,6 +589,13 @@ struct ResearchWorkspaceView: View {
           .buttonStyle(.plain)
         }
       }
+
+      if selectedTool == .measure {
+        measureControls
+      } else if selectedTool == .draw {
+        drawControls
+      }
+
       if let toolNote {
         Text(toolNote)
           .font(StoryHomeType.caption)
@@ -572,6 +606,125 @@ struct ResearchWorkspaceView: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(StoryHomeColors.env1.opacity(0.92))
     .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+  }
+
+  private var measureControls: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
+        measureChromeButton("Undo", enabled: !measurePoints.isEmpty) {
+          if let last = measurePoints.popLast() {
+            measureRedoStack.append(last)
+          }
+        }
+        measureChromeButton("Redo", enabled: !measureRedoStack.isEmpty) {
+          if let next = measureRedoStack.popLast() {
+            measurePoints.append(next)
+          }
+        }
+        measureChromeButton("Clear", enabled: !measurePoints.isEmpty) {
+          measurePoints = []
+          measureRedoStack = []
+        }
+      }
+      HStack(spacing: 8) {
+        Text("Distance")
+          .font(StoryHomeType.monoMeta)
+          .foregroundStyle(StoryHomeColors.muted)
+        ForEach(ResearchDistanceUnit.allCases) { unit in
+          chromeButton(unit.label, active: distanceUnit == unit) {
+            distanceUnit = unit
+          }
+        }
+      }
+      HStack(spacing: 8) {
+        Text("Area")
+          .font(StoryHomeType.monoMeta)
+          .foregroundStyle(StoryHomeColors.muted)
+        ForEach(ResearchAreaUnit.allCases) { unit in
+          chromeButton(unit.label, active: areaUnit == unit) {
+            areaUnit = unit
+          }
+        }
+      }
+      Text("Tap the map to place points. Three or more points also show area.")
+        .font(StoryHomeType.caption)
+        .foregroundStyle(StoryHomeColors.muted)
+    }
+  }
+
+  private var drawControls: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
+        measureChromeButton("Clear frame", enabled: !drawPolygon.isEmpty) {
+          drawPolygon = []
+          toolNote = "Draw a loop with one finger, then release to seal."
+        }
+        if drawPolygon.count >= 3 {
+          Button {
+            Task { await saveStudy(fromDraw: true) }
+          } label: {
+            Text(busy ? "Saving…" : "Save Market Study")
+              .font(StoryHomeType.monoSection)
+              .foregroundStyle(StoryHomeColors.navy)
+              .padding(.horizontal, 12)
+              .frame(minHeight: 40)
+              .background(StoryHomeColors.gold)
+              .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+          }
+          .buttonStyle(.plain)
+          .disabled(busy)
+        }
+      }
+      Text("One finger draws the Market Frame. Pinch still zooms. Release to seal.")
+        .font(StoryHomeType.caption)
+        .foregroundStyle(StoryHomeColors.muted)
+    }
+  }
+
+  private var measureReadoutBanner: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text("Distance: \(ResearchMapGeometry.formatDistance(measureDistanceMeters, unit: distanceUnit))")
+        .font(StoryHomeType.control)
+        .fontWeight(.semibold)
+        .foregroundStyle(StoryHomeColors.paper)
+      if measurePoints.count >= 3 {
+        Text("Area: \(ResearchMapGeometry.formatArea(measureAreaSqMeters, unit: areaUnit))")
+          .font(StoryHomeType.meta)
+          .foregroundStyle(StoryHomeColors.gold)
+      }
+    }
+    .padding(10)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(StoryHomeColors.env1.opacity(0.92))
+    .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+  }
+
+  private func measureChromeButton(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(title)
+        .font(StoryHomeType.monoSection)
+        .foregroundStyle(enabled ? StoryHomeColors.gold : StoryHomeColors.muted)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 40)
+        .background(StoryHomeColors.env2.opacity(0.9))
+        .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
+    }
+    .buttonStyle(.plain)
+    .disabled(!enabled)
+  }
+
+  private func selectTool(_ tool: ResearchMapTool) {
+    selectedTool = tool
+    switch tool {
+    case .hand:
+      toolNote = nil
+    case .measure:
+      toolNote = "Tap points to measure. Undo / Redo / Clear stay in Measure."
+      chromePanel = .tools
+    case .draw:
+      toolNote = "Draw a Market Frame with one finger, then Save as Market Study."
+      chromePanel = .tools
+    }
   }
 
   private func chromeButton(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
@@ -1081,13 +1234,19 @@ struct ResearchWorkspaceView: View {
       Text(selected == nil ? "County or Market Frame" : (property?.countyName ?? "Selected parcel"))
         .font(StoryHomeType.section)
         .foregroundStyle(StoryHomeColors.paper)
-      Text("Draw Market Frame freehand is a follow-up. From a selected parcel you can Save as Market Study (small frame around the parcel). Server recomputes CAD totals.")
+      Text(
+        drawPolygon.count >= 3
+          ? "Market Frame is drawn on the map. Save uses that polygon. Server recomputes CAD totals."
+          : "Tools → Draw a Market Frame, or Save from a selected parcel (small box). Server recomputes CAD totals."
+      )
         .font(StoryHomeType.meta)
         .foregroundStyle(StoryHomeColors.muted)
-      if selected != nil {
-        housingContextBlock
+      if drawPolygon.count >= 3 || selected != nil {
+        if selected != nil {
+          housingContextBlock
+        }
         Button {
-          Task { await saveStudy() }
+          Task { await saveStudy(fromDraw: drawPolygon.count >= 3) }
         } label: {
           Text(busy ? "Working…" : "Save as Market Study")
             .font(StoryHomeType.control)
@@ -1370,8 +1529,10 @@ struct ResearchWorkspaceView: View {
     }
   }
 
-  private func saveStudy() async {
-    guard let token = auth.accessToken, let pick = selected else { return }
+  private func saveStudy(fromDraw: Bool = false) async {
+    guard let token = auth.accessToken else { return }
+    let useDraw = fromDraw && drawPolygon.count >= 3
+    if !useDraw, selected == nil { return }
     busy = true
     status = nil
     defer { busy = false }
@@ -1393,14 +1554,29 @@ struct ResearchWorkspaceView: View {
         folder = created.folder
       }
 
-      let pad = 0.0008
-      let ring: [(lng: Double, lat: Double)] = [
-        (pick.longitude - pad, pick.latitude - pad),
-        (pick.longitude + pad, pick.latitude - pad),
-        (pick.longitude + pad, pick.latitude + pad),
-        (pick.longitude - pad, pick.latitude + pad),
-      ]
-      let name = property?.situsAddress ?? "Parcel \(pick.propId)"
+      let ring: [(lng: Double, lat: Double)]
+      let centerLat: Double
+      let centerLng: Double
+      let name: String
+      if useDraw {
+        ring = drawPolygon.map { ($0.longitude, $0.latitude) }
+        centerLat = drawPolygon.map(\.latitude).reduce(0, +) / Double(drawPolygon.count)
+        centerLng = drawPolygon.map(\.longitude).reduce(0, +) / Double(drawPolygon.count)
+        name = property?.situsAddress ?? "Market Frame"
+      } else if let pick = selected {
+        let pad = 0.0008
+        ring = [
+          (pick.longitude - pad, pick.latitude - pad),
+          (pick.longitude + pad, pick.latitude - pad),
+          (pick.longitude + pad, pick.latitude + pad),
+          (pick.longitude - pad, pick.latitude + pad),
+        ]
+        centerLat = pick.latitude
+        centerLng = pick.longitude
+        name = property?.situsAddress ?? "Parcel \(pick.propId)"
+      } else {
+        return
+      }
       let payload = try await api.saveMarketFrame(
         accessToken: token,
         request: SaveFrameRequest(
@@ -1408,14 +1584,18 @@ struct ResearchWorkspaceView: View {
           name: name,
           color: "#17335e",
           boundary: .polygon(ring),
-          mapCenterLat: pick.latitude,
-          mapCenterLng: pick.longitude,
+          mapCenterLat: centerLat,
+          mapCenterLng: centerLng,
           mapZoom: 15,
           researchMode: "general"
         )
       )
       savedFrameId = payload.frame?.id
       status = payload.frame == nil ? "Save returned no frame." : "Saved Market Study."
+      if useDraw, payload.frame != nil {
+        selectedTool = .hand
+        toolNote = nil
+      }
     } catch {
       status = error.localizedDescription
     }

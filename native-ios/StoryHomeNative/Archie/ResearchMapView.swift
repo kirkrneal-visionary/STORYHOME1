@@ -25,9 +25,24 @@ enum ResearchMapLoadState: Equatable {
   case failed(String)
 }
 
+struct ResearchMeasureSnapshot: Equatable {
+  var points: [CLLocationCoordinate2D]
+  var tip: CLLocationCoordinate2D?
+
+  static func == (lhs: ResearchMeasureSnapshot, rhs: ResearchMeasureSnapshot) -> Bool {
+    lhs.tip?.latitude == rhs.tip?.latitude
+      && lhs.tip?.longitude == rhs.tip?.longitude
+      && zip(lhs.points, rhs.points).allSatisfy {
+        $0.0.latitude == $0.1.latitude && $0.0.longitude == $0.1.longitude
+      }
+      && lhs.points.count == rhs.points.count
+  }
+}
+
 /// MapLibre Native research canvas (not a WKWebView).
 /// Loads bundled `launch7-m1.style.json` pointing at real Story Home tile APIs
 /// plus Esri World_Terrain_Base underlay (same void-fill approach as web).
+/// 3D DEM mesh uses Avaris MapLibre `MLNTerrain` against `story-lidar-dem`.
 struct ResearchMapView: UIViewRepresentable {
   var onParcelPicked: (ParcelPick) -> Void
   var cameraFocus: CameraFocus?
@@ -35,17 +50,24 @@ struct ResearchMapView: UIViewRepresentable {
   var basemap: ResearchBasemap
   var showParcels: Bool
   var terrain3D: Bool
-  /// Presentation-only DEM exaggeration (web Relief). 1 = natural, ~2.2 = enhanced.
+  /// DEM exaggeration (web Relief). 1 = natural, ~2.2 = enhanced.
   var reliefExaggeration: Double
-  /// Presentation-only camera vs land (web View height). 0 = low skim, 1 = high look.
+  /// Camera vs land (web View height). 0 = low skim, 1 = high look — pitch only.
   var viewHeight: Double
   var locateRequestID: Int
   var styleReloadID: Int
   /// When false, UIKit map stops eating taps (account drawer reveal strip).
   var mapInteractionsEnabled: Bool = true
+  var activeTool: ResearchMapTool = .hand
+  var measurePoints: [CLLocationCoordinate2D] = []
+  var measureTip: CLLocationCoordinate2D? = nil
+  var drawPolygon: [CLLocationCoordinate2D] = []
   var onLoadStateChange: ((ResearchMapLoadState) -> Void)?
   /// True when DEM mesh (`setTerrain`) wired; false means pitch-only presentation.
   var onTerrainMeshChange: ((Bool) -> Void)?
+  var onMeasureTap: ((CLLocationCoordinate2D) -> Void)?
+  var onDrawPolygonSealed: (([CLLocationCoordinate2D]) -> Void)?
+  var onDrawInProgress: (([CLLocationCoordinate2D]) -> Void)?
 
   struct ParcelPick {
     let propId: String
@@ -63,7 +85,10 @@ struct ResearchMapView: UIViewRepresentable {
     Coordinator(
       onParcelPicked: onParcelPicked,
       onLoadStateChange: onLoadStateChange,
-      onTerrainMeshChange: onTerrainMeshChange
+      onTerrainMeshChange: onTerrainMeshChange,
+      onMeasureTap: onMeasureTap,
+      onDrawPolygonSealed: onDrawPolygonSealed,
+      onDrawInProgress: onDrawInProgress
     )
   }
 
@@ -81,15 +106,7 @@ struct ResearchMapView: UIViewRepresentable {
     )
     context.coordinator.mapView = map
     context.coordinator.loadBundledStyle(on: map)
-    // MapLibre Native 6.x: singleTapGestureRecognizer is not public.
-    let tap = UITapGestureRecognizer(
-      target: context.coordinator,
-      action: #selector(Coordinator.handleTap(_:))
-    )
-    for recognizer in map.gestureRecognizers ?? [] where recognizer is UITapGestureRecognizer {
-      tap.require(toFail: recognizer)
-    }
-    map.addGestureRecognizer(tap)
+    context.coordinator.installGestures(on: map)
     context.coordinator.publishLoadState(.loading)
     return map
   }
@@ -98,10 +115,16 @@ struct ResearchMapView: UIViewRepresentable {
     context.coordinator.onParcelPicked = onParcelPicked
     context.coordinator.onLoadStateChange = onLoadStateChange
     context.coordinator.onTerrainMeshChange = onTerrainMeshChange
+    context.coordinator.onMeasureTap = onMeasureTap
+    context.coordinator.onDrawPolygonSealed = onDrawPolygonSealed
+    context.coordinator.onDrawInProgress = onDrawInProgress
     map.isUserInteractionEnabled = mapInteractionsEnabled
     context.coordinator.applyBasemap(basemap)
     context.coordinator.applyParcelsVisible(showParcels)
     context.coordinator.applySelection(selectedPropId)
+    context.coordinator.applyTool(activeTool)
+    context.coordinator.applyMeasure(points: measurePoints, tip: measureTip)
+    context.coordinator.applyDrawPolygon(drawPolygon)
     context.coordinator.applyTerrain3D(
       terrain3D,
       exaggeration: reliefExaggeration,
@@ -128,10 +151,13 @@ struct ResearchMapView: UIViewRepresentable {
     }
   }
 
-  final class Coordinator: NSObject, MLNMapViewDelegate, CLLocationManagerDelegate {
+  final class Coordinator: NSObject, MLNMapViewDelegate, CLLocationManagerDelegate, UIGestureRecognizerDelegate {
     var onParcelPicked: (ParcelPick) -> Void
     var onLoadStateChange: ((ResearchMapLoadState) -> Void)?
     var onTerrainMeshChange: ((Bool) -> Void)?
+    var onMeasureTap: ((CLLocationCoordinate2D) -> Void)?
+    var onDrawPolygonSealed: (([CLLocationCoordinate2D]) -> Void)?
+    var onDrawInProgress: (([CLLocationCoordinate2D]) -> Void)?
     weak var mapView: MLNMapView?
     var lastFocus: CameraFocus?
     var lastLocateRequestID = 0
@@ -143,11 +169,18 @@ struct ResearchMapView: UIViewRepresentable {
     private var pendingTerrain3D = false
     private var pendingExaggeration = 1.0
     private var pendingViewHeight = 0.42
+    private var pendingTool: ResearchMapTool = .hand
+    private var pendingMeasure = ResearchMeasureSnapshot(points: [], tip: nil)
+    private var pendingDraw: [CLLocationCoordinate2D] = []
     /// Zoom when 3D was enabled — View height adjusts relative to this (web viewHeightAdjust).
     private var terrainBaseZoom: Double?
     private var terrainMeshWired = false
     private var firstTerrainEnable = true
     private var loadWatch: Timer?
+    private var tapRecognizer: UITapGestureRecognizer?
+    private var drawPan: UIPanGestureRecognizer?
+    private var drawStroke: [CLLocationCoordinate2D] = []
+    private var drawing = false
     private lazy var locationManager: CLLocationManager = {
       let manager = CLLocationManager()
       manager.delegate = self
@@ -155,14 +188,45 @@ struct ResearchMapView: UIViewRepresentable {
       return manager
     }()
 
+    private let measureSourceId = "shi-measure"
+    private let measureLineId = "shi-measure-line"
+    private let measurePointsId = "shi-measure-points"
+    private let drawSourceId = "shi-freehand"
+    private let drawFillId = "shi-freehand-fill"
+    private let drawLineId = "shi-freehand-line"
+    private let demSourceId = "story-lidar-dem"
+    private let hillshadeId = "story-dem-hillshade"
+
     init(
       onParcelPicked: @escaping (ParcelPick) -> Void,
       onLoadStateChange: ((ResearchMapLoadState) -> Void)?,
-      onTerrainMeshChange: ((Bool) -> Void)?
+      onTerrainMeshChange: ((Bool) -> Void)?,
+      onMeasureTap: ((CLLocationCoordinate2D) -> Void)?,
+      onDrawPolygonSealed: (([CLLocationCoordinate2D]) -> Void)?,
+      onDrawInProgress: (([CLLocationCoordinate2D]) -> Void)?
     ) {
       self.onParcelPicked = onParcelPicked
       self.onLoadStateChange = onLoadStateChange
       self.onTerrainMeshChange = onTerrainMeshChange
+      self.onMeasureTap = onMeasureTap
+      self.onDrawPolygonSealed = onDrawPolygonSealed
+      self.onDrawInProgress = onDrawInProgress
+    }
+
+    func installGestures(on map: MLNMapView) {
+      let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+      for recognizer in map.gestureRecognizers ?? [] where recognizer is UITapGestureRecognizer {
+        tap.require(toFail: recognizer)
+      }
+      map.addGestureRecognizer(tap)
+      tapRecognizer = tap
+
+      let pan = UIPanGestureRecognizer(target: self, action: #selector(handleDrawPan(_:)))
+      pan.maximumNumberOfTouches = 1
+      pan.delegate = self
+      pan.isEnabled = false
+      map.addGestureRecognizer(pan)
+      drawPan = pan
     }
 
     func loadBundledStyle(on map: MLNMapView) {
@@ -200,9 +264,13 @@ struct ResearchMapView: UIViewRepresentable {
     func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
       styleReady = true
       loadWatch?.invalidate()
+      ensureOverlayLayers(style: style)
       applyBasemap(pendingBasemap)
       applyParcelsVisible(pendingParcels)
       applySelection(pendingSelection)
+      applyTool(pendingTool)
+      applyMeasure(points: pendingMeasure.points, tip: pendingMeasure.tip)
+      applyDrawPolygon(pendingDraw)
       applyTerrain3D(
         pendingTerrain3D,
         exaggeration: pendingExaggeration,
@@ -253,6 +321,10 @@ struct ResearchMapView: UIViewRepresentable {
           visible: false
         )
       }
+      // Web: hillshade wash only when not photo basemap.
+      if let hill = style.layer(withIdentifier: hillshadeId) {
+        hill.isVisible = pendingTerrain3D && mode != .satellite
+      }
     }
 
     func applyParcelsVisible(_ visible: Bool) {
@@ -270,6 +342,59 @@ struct ResearchMapView: UIViewRepresentable {
       // Premium border highlight only — no translucent fill wash.
       let id = propId ?? ""
       layer.predicate = NSPredicate(format: "prop_id == %@", id)
+    }
+
+    func applyTool(_ tool: ResearchMapTool) {
+      pendingTool = tool
+      guard let map = mapView else { return }
+      let measuring = tool == .measure
+      let drawingTool = tool == .draw
+      drawPan?.isEnabled = drawingTool
+      // One-finger pan owned by draw; pinch zoom stays on.
+      map.isScrollEnabled = !drawingTool
+      if !pendingTerrain3D {
+        map.isRotateEnabled = false
+        map.isPitchEnabled = false
+      }
+      if !drawingTool {
+        drawing = false
+        drawStroke = []
+      }
+      _ = measuring
+    }
+
+    func applyMeasure(points: [CLLocationCoordinate2D], tip: CLLocationCoordinate2D?) {
+      pendingMeasure = ResearchMeasureSnapshot(points: points, tip: tip)
+      guard let style = mapView?.style, styleReady else { return }
+      ensureOverlayLayers(style: style)
+      var coords = points
+      if let tip, !points.isEmpty {
+        coords.append(tip)
+      }
+
+      if let source = style.source(withIdentifier: measureSourceId) as? MLNShapeSource {
+        if coords.count >= 2 {
+          var line = coords
+          source.shape = MLNPolyline(coordinates: &line, count: UInt(line.count))
+        } else {
+          source.shape = nil
+        }
+      }
+
+      if let pts = style.source(withIdentifier: "\(measureSourceId)-pts") as? MLNShapeSource {
+        if points.isEmpty {
+          pts.shape = nil
+        } else {
+          var coords = points
+          pts.shape = MLNPointCollection(coordinates: &coords, count: UInt(coords.count))
+        }
+      }
+    }
+
+    func applyDrawPolygon(_ points: [CLLocationCoordinate2D]) {
+      pendingDraw = points
+      guard styleReady else { return }
+      renderDrawStroke(points, sealed: points.count >= 3)
     }
 
     func applyTerrain3D(_ on: Bool, exaggeration: Double, viewHeight: Double) {
@@ -295,6 +420,7 @@ struct ResearchMapView: UIViewRepresentable {
           firstTerrainEnable = false
         }
         publishTerrainMesh(wired)
+        applyHillshade(visible: pendingBasemap != .satellite, exaggeration: appliedExaggeration)
 
         // View height → camera pitch only (never land elevation).
         let pitch = cameraPitch(viewHeight: viewHeight)
@@ -313,6 +439,7 @@ struct ResearchMapView: UIViewRepresentable {
       } else {
         disableTerrainIfPossible(on: map)
         publishTerrainMesh(false)
+        applyHillshade(visible: false, exaggeration: 1)
         terrainBaseZoom = nil
         firstTerrainEnable = true
         if map.camera.pitch > 2 {
@@ -320,7 +447,12 @@ struct ResearchMapView: UIViewRepresentable {
           camera.pitch = 0
           map.setCamera(camera, animated: true)
         }
+        if pendingTool != .draw {
+          map.isRotateEnabled = false
+          map.isPitchEnabled = false
+        }
       }
+      applyTool(pendingTool)
     }
 
     private func publishTerrainMesh(_ wired: Bool) {
@@ -338,46 +470,107 @@ struct ResearchMapView: UIViewRepresentable {
       return CGFloat(min(64, max(22, base + pitchDelta)))
     }
 
-    /// Wire MapLibre Native DEM mesh against bundled `story-lidar-dem`.
-    /// Runtime selectors avoid SPM symbol-name drift breaking Linux-authored PRs;
-    /// Mac verify must confirm the mesh drapes (not pitch-only).
+    /// Wire MapLibre DEM mesh against bundled `story-lidar-dem` (Avaris MLNTerrain).
     @discardableResult
     private func enableTerrainIfPossible(on map: MLNMapView, exaggeration: Double) -> Bool {
       guard let style = map.style else { return false }
-      let sourceId = "story-lidar-dem"
-      guard style.source(withIdentifier: sourceId) != nil else { return false }
-
-      // MLNTerrain(sourceIdentifier:) via ObjC runtime — same type MapLibre Native ships.
-      guard let terrainClass = NSClassFromString("MLNTerrain") as? NSObject.Type else {
-        return false
+      guard style.source(withIdentifier: demSourceId) != nil else { return false }
+      let ok = SHResearchApplyTerrain(map, demSourceId, exaggeration)
+      if ok {
+        return true
       }
-      let allocSel = NSSelectorFromString("alloc")
-      let initSel = NSSelectorFromString("initWithSourceIdentifier:")
-      guard
-        let allocated = terrainClass.perform(allocSel)?.takeUnretainedValue() as? NSObject,
-        allocated.responds(to: initSel),
-        let terrain = allocated.perform(initSel, with: sourceId)?.takeUnretainedValue() as? NSObject
-      else {
-        return false
-      }
-
-      let exSel = NSSelectorFromString("setExaggeration:")
-      if terrain.responds(to: exSel) {
-        let expr = NSExpression(forConstantValue: exaggeration)
-        terrain.perform(exSel, with: expr)
-      }
-
-      let setTerrain = NSSelectorFromString("setTerrain:")
-      guard style.responds(to: setTerrain) else { return false }
-      style.perform(setTerrain, with: terrain)
-      return true
+      // Last-resort: confirm via bridge read after style reload path.
+      return SHResearchTerrainIsActive(map)
     }
 
     private func disableTerrainIfPossible(on map: MLNMapView) {
-      guard let style = map.style else { return }
-      let sel = NSSelectorFromString("setTerrain:")
-      guard style.responds(to: sel) else { return }
-      style.perform(sel, with: nil)
+      SHResearchClearTerrain(map)
+    }
+
+    private func applyHillshade(visible: Bool, exaggeration: Double) {
+      guard let style = mapView?.style else { return }
+      ensureOverlayLayers(style: style)
+      guard let layer = style.layer(withIdentifier: hillshadeId) as? MLNHillshadeStyleLayer else {
+        return
+      }
+      layer.isVisible = visible
+      // MapLibre hillshade-exaggeration is 0…1; map Relief 1…2.2 → 0.35…1.
+      let intensity = min(1, max(0.2, (exaggeration - 1.0) / 1.2 * 0.65 + 0.35))
+      layer.hillshadeExaggeration = NSExpression(forConstantValue: intensity)
+    }
+
+    private func ensureOverlayLayers(style: MLNStyle) {
+      if style.source(withIdentifier: measureSourceId) == nil {
+        style.addSource(MLNShapeSource(identifier: measureSourceId, shape: nil, options: nil))
+      }
+      if style.source(withIdentifier: "\(measureSourceId)-pts") == nil {
+        style.addSource(MLNShapeSource(identifier: "\(measureSourceId)-pts", shape: nil, options: nil))
+      }
+      if style.layer(withIdentifier: measureLineId) == nil {
+        let line = MLNLineStyleLayer(
+          identifier: measureLineId,
+          source: style.source(withIdentifier: measureSourceId)!
+        )
+        line.lineColor = NSExpression(forConstantValue: UIColor(StoryHomeColors.gold))
+        line.lineWidth = NSExpression(forConstantValue: 2.2)
+        style.addLayer(line)
+      }
+      if style.layer(withIdentifier: measurePointsId) == nil {
+        let circle = MLNCircleStyleLayer(
+          identifier: measurePointsId,
+          source: style.source(withIdentifier: "\(measureSourceId)-pts")!
+        )
+        circle.circleColor = NSExpression(forConstantValue: UIColor.white)
+        circle.circleStrokeColor = NSExpression(forConstantValue: UIColor(StoryHomeColors.navy))
+        circle.circleStrokeWidth = NSExpression(forConstantValue: 2)
+        circle.circleRadius = NSExpression(forConstantValue: 5)
+        style.addLayer(circle)
+      }
+
+      if style.source(withIdentifier: drawSourceId) == nil {
+        style.addSource(MLNShapeSource(identifier: drawSourceId, shape: nil, options: nil))
+      }
+      if style.layer(withIdentifier: drawFillId) == nil {
+        let fill = MLNFillStyleLayer(
+          identifier: drawFillId,
+          source: style.source(withIdentifier: drawSourceId)!
+        )
+        fill.fillColor = NSExpression(
+          forConstantValue: UIColor(StoryHomeColors.gold).withAlphaComponent(0.22)
+        )
+        style.addLayer(fill)
+      }
+      if style.layer(withIdentifier: drawLineId) == nil {
+        let line = MLNLineStyleLayer(
+          identifier: drawLineId,
+          source: style.source(withIdentifier: drawSourceId)!
+        )
+        line.lineColor = NSExpression(forConstantValue: UIColor(StoryHomeColors.gold))
+        line.lineWidth = NSExpression(forConstantValue: 2.5)
+        style.addLayer(line)
+      }
+
+      if style.source(withIdentifier: demSourceId) != nil,
+        style.layer(withIdentifier: hillshadeId) == nil
+      {
+        let shade = MLNHillshadeStyleLayer(
+          identifier: hillshadeId,
+          source: style.source(withIdentifier: demSourceId)!
+        )
+        shade.hillshadeExaggeration = NSExpression(forConstantValue: 0.45)
+        shade.hillshadeShadowColor = NSExpression(
+          forConstantValue: UIColor(red: 0.12, green: 0.14, blue: 0.18, alpha: 1)
+        )
+        shade.hillshadeHighlightColor = NSExpression(
+          forConstantValue: UIColor(red: 0.98, green: 0.96, blue: 0.9, alpha: 1)
+        )
+        shade.isVisible = false
+        if let parcels = style.layer(withIdentifier: "parcels-line") {
+          style.insertLayer(shade, below: parcels)
+        } else {
+          style.addLayer(shade)
+        }
+      }
     }
 
     private func setVisibility(_ style: MLNStyle, layerIds: [String], visible: Bool) {
@@ -418,9 +611,26 @@ struct ResearchMapView: UIViewRepresentable {
       _ = error
     }
 
+    func gestureRecognizer(
+      _ gestureRecognizer: UIGestureRecognizer,
+      shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+      false
+    }
+
     @objc func handleTap(_ gesture: UITapGestureRecognizer) {
       guard let map = mapView else { return }
       let point = gesture.location(in: map)
+      let coord = map.convert(point, toCoordinateFrom: map)
+
+      if pendingTool == .measure {
+        onMeasureTap?(coord)
+        return
+      }
+      if pendingTool == .draw {
+        return
+      }
+
       let features = map.visibleFeatures(
         at: point,
         styleLayerIdentifiers: ["parcels-hit", "parcels-line"]
@@ -431,10 +641,79 @@ struct ResearchMapView: UIViewRepresentable {
         ?? (feature.attribute(forKey: "propId") as? String)
         ?? (feature.attribute(forKey: "id") as? String)
       guard let propId, !propId.isEmpty else { return }
-      let coord = map.convert(point, toCoordinateFrom: map)
       onParcelPicked(
         ParcelPick(propId: propId, latitude: coord.latitude, longitude: coord.longitude)
       )
+    }
+
+    @objc private func handleDrawPan(_ gesture: UIPanGestureRecognizer) {
+      guard pendingTool == .draw, let map = mapView else { return }
+      let point = gesture.location(in: map)
+      let coordinate = map.convert(point, toCoordinateFrom: map)
+
+      switch gesture.state {
+      case .began:
+        drawing = true
+        drawStroke = [coordinate]
+        renderDrawStroke(drawStroke, sealed: false)
+        onDrawInProgress?(drawStroke)
+      case .changed:
+        guard drawing else { return }
+        if let last = drawStroke.last {
+          let a = map.convert(last, toPointTo: map)
+          if hypot(a.x - point.x, a.y - point.y) < 4 { return }
+        }
+        drawStroke.append(coordinate)
+        renderDrawStroke(drawStroke, sealed: false)
+        onDrawInProgress?(drawStroke)
+      case .ended, .cancelled:
+        guard drawing else { return }
+        drawing = false
+        if drawStroke.count >= 3, screenAreaPx2(map: map, points: drawStroke) >= 400 {
+          onDrawPolygonSealed?(drawStroke)
+          renderDrawStroke(drawStroke, sealed: true)
+        } else {
+          drawStroke = []
+          renderDrawStroke(pendingDraw, sealed: pendingDraw.count >= 3)
+          onDrawInProgress?([])
+        }
+      default:
+        break
+      }
+    }
+
+    private func screenAreaPx2(map: MLNMapView, points: [CLLocationCoordinate2D]) -> CGFloat {
+      let px = points.map { map.convert($0, toPointTo: map) }
+      var twice: CGFloat = 0
+      for i in 0..<px.count {
+        let a = px[i]
+        let b = px[(i + 1) % px.count]
+        twice += a.x * b.y - b.x * a.y
+      }
+      return abs(twice) / 2
+    }
+
+    private func renderDrawStroke(_ points: [CLLocationCoordinate2D], sealed: Bool) {
+      guard let map = mapView, let style = map.style else { return }
+      ensureOverlayLayers(style: style)
+
+      let shape: MLNShape?
+      if sealed, points.count >= 3 {
+        var ring = points
+        if let first = ring.first {
+          ring.append(first)
+        }
+        shape = MLNPolygon(coordinates: &ring, count: UInt(ring.count))
+      } else if points.count >= 2 {
+        var line = points
+        shape = MLNPolyline(coordinates: &line, count: UInt(line.count))
+      } else {
+        shape = nil
+      }
+
+      if let source = style.source(withIdentifier: drawSourceId) as? MLNShapeSource {
+        source.shape = shape
+      }
     }
   }
 }
