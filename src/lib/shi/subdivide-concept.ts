@@ -314,7 +314,7 @@ function buildExplanation(
     `Green space: ${summary.greenAcres.toFixed(2)} ac reserved${priorities.moreGreen ? " (more green priority)" : ""}.`,
   );
   lines.push(
-    `Drainage: ${summary.drainageReserveAcres.toFixed(2)} ac reservation. ${summary.drainageStatus}`,
+    `Potential drainage area: ${summary.drainageReserveAcres.toFixed(2)} ac. ${summary.drainageStatus}`,
   );
   if (hydro?.runoffDepthReady && hydro.runoffDepthIn != null) {
     lines.push(
@@ -323,14 +323,18 @@ function buildExplanation(
   }
   if (terrain) {
     lines.push(
-      `Terrain (3DEP Calculated): mean slope ~${terrain.meanSlopePct.toFixed(1)}%, relief ~${Math.round(terrain.reliefFt)} ft, aspect ${terrain.aspectSummary}. Visual exaggeration not used in math.`,
+      `Terrain-aware (3DEP Calculated): mean slope ~${terrain.meanSlopePct.toFixed(1)}%, relief ~${Math.round(terrain.reliefFt)} ft, aspect ${terrain.aspectSummary}. Roads prefer contour alignment and avoid the downhill drainage cluster. Visual Relief exaggeration not used in math.`,
+    );
+  } else {
+    lines.push(
+      "Basic layout without terrain analysis — roads follow entrance and boundary shape only.",
     );
   }
   if (priorities.followTerrain) {
     lines.push(
       terrain
-        ? `Follow-terrain priority nudged the road tip toward the ${terrain.aspectSummary} downhill side.`
-        : "Follow-terrain priority used a downhill proxy (3DEP aspect unavailable).",
+        ? `Follow-terrain priority strengthens contour-aligned roads away from the ${terrain.aspectSummary} downhill drainage cluster.`
+        : "Follow-terrain priority set, but 3DEP aspect unavailable — used basic downhill proxy.",
     );
   }
   if (priorities.lessRoad) {
@@ -339,6 +343,11 @@ function buildExplanation(
   if (priorities.moreLots) {
     lines.push(
       "More-lots priority reduced effective target lot size and added cross streets.",
+    );
+  }
+  if (commercial.frontage) {
+    lines.push(
+      "Entrance follows the user-picked frontage segment — changing it regenerates the road layout.",
     );
   }
   if (summary.unallocatedAcres > 0.05) {
@@ -399,6 +408,16 @@ function buildAlternative(opts: {
     cnOverride: hydroInputs?.cnOverride ?? null,
   });
 
+  const preferredEntrance =
+    commercial.frontage != null
+      ? {
+          lng:
+            (commercial.frontage.a.lng + commercial.frontage.b.lng) / 2,
+          lat:
+            (commercial.frontage.a.lat + commercial.frontage.b.lat) / 2,
+        }
+      : null;
+
   const layout = buildLayoutFeatures({
     altId: id,
     rings,
@@ -409,6 +428,8 @@ function buildAlternative(opts: {
     priorities,
     rowWidthFt,
     terrain,
+    mappedRoads: roads,
+    preferredEntrance,
   });
 
   const assumptions = [...layout.assumptions];
@@ -423,13 +444,17 @@ function buildAlternative(opts: {
   }
   if (terrain) {
     assumptions.push(
-      "3DEP bare-earth slope/relief/aspect used for planning notes and drainage bias — Mapped elevation, not a survey. Visual exaggeration never enters math.",
+      "3DEP bare-earth slope/relief/aspect drives terrain-aware roads and potential drainage placement — Mapped elevation, not a survey. Visual Relief exaggeration never enters math.",
     );
     if (terrain.meanSlopePct >= 10) {
       gaps.push(
         `Mean slope ~${terrain.meanSlopePct.toFixed(1)}% — Polk planning snapshot flags grades >10% as needing County approval (Assumption pack; not Archie approval).`,
       );
     }
+  } else {
+    gaps.push(
+      "Basic layout without terrain analysis — generate again after 3DEP parcel stats load for a terrain-aware concept.",
+    );
   }
   gaps.push(
     "No PostGIS exact union — parent acres from Stage 3 topology Combined calculated when available.",

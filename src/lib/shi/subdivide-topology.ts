@@ -91,12 +91,28 @@ function exteriorRings(
   return out;
 }
 
+/**
+ * Geodesic acres from WGS84 rings. Exterior rings add; interior rings (holes)
+ * subtract. Ignoring holes previously inflated Calculated acres vs CAD legal.
+ */
 function areaAcresForGeom(geom: SubdivideParcelInput["geometry"]): number {
   let sum = 0;
-  for (const ring of exteriorRings(geom)) {
-    if (ring.length >= 3) sum += polygonAreaSqMeters(ring) / SQ_M_PER_ACRE;
+  const polys =
+    geom.type === "Polygon" ? [geom.coordinates] : geom.coordinates;
+  for (const poly of polys) {
+    if (!poly?.length) continue;
+    const outer = ringToLatLng(poly[0]!);
+    if (outer.length >= 3) {
+      sum += polygonAreaSqMeters(outer) / SQ_M_PER_ACRE;
+    }
+    for (let i = 1; i < poly.length; i++) {
+      const hole = ringToLatLng(poly[i]!);
+      if (hole.length >= 3) {
+        sum -= polygonAreaSqMeters(hole) / SQ_M_PER_ACRE;
+      }
+    }
   }
-  return sum;
+  return Math.max(0, sum);
 }
 
 function ringsInvalid(rings: LatLng[][]): boolean {

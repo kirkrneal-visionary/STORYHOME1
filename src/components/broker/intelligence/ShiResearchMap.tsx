@@ -599,6 +599,16 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
     const subdivideFrontageClickRef = useRef<
       (pt: { lng: number; lat: number }) => void
     >(() => {});
+    const subdivideConceptClickRef = useRef<
+      (props: {
+        id: string;
+        kind: string;
+        label: string;
+        acres: number;
+      }) => void
+    >(() => {});
+    const subdivideHasConceptRef = useRef(false);
+    subdivideHasConceptRef.current = subdivideConcept != null;
 
     useEffect(() => {
       onSelectRef.current = onSelectParcel;
@@ -1307,13 +1317,13 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
             "fill-opacity": [
               "case",
               ["==", ["get", "kind"], "parent"],
-              0.04,
+              0.02,
               ["==", ["get", "kind"], "road"],
-              0.92,
+              0.9,
               ["==", ["get", "kind"], "green"],
-              0.55,
+              0.48,
               ["==", ["get", "kind"], "drainage_reservation"],
-              0.7,
+              0.72,
               [
                 "case",
                 ["boolean", ["get", "highlighted"], false],
@@ -1338,7 +1348,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
               "match",
               ["get", "kind"],
               "parent",
-              MAP_GOLD,
+              "#8a8578",
               "entrance",
               MAP_GOLD,
               "road",
@@ -1356,7 +1366,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
             "line-width": [
               "case",
               ["==", ["get", "kind"], "parent"],
-              3.25,
+              1.35,
               ["==", ["get", "kind"], "entrance"],
               3.5,
               ["==", ["get", "kind"], "road"],
@@ -1368,7 +1378,12 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
               ],
               1.35,
             ],
-            "line-opacity": 0.98,
+            "line-opacity": [
+              "case",
+              ["==", ["get", "kind"], "parent"],
+              0.5,
+              0.98,
+            ],
           },
         });
         map.addLayer({
@@ -1391,28 +1406,27 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                 [
                   "residential_lot",
                   "commercial_lot",
-                  "green",
                   "drainage_reservation",
                 ],
               ],
             ],
           ],
           layout: {
+            // Labels come from final polygon acres (R12 · 2.04 ac).
             "text-field": ["get", "label"],
             "text-size": [
               "interpolate",
               ["linear"],
               ["zoom"],
               12.5,
-              9,
+              10,
               15,
-              11,
+              12,
               17,
-              13,
+              14,
             ],
             "text-font": ["Open Sans Bold", "Arial Unicode MS Bold"],
             "text-optional": true,
-            // At concept zooms, prefer showing lot numbers over hiding them.
             "text-allow-overlap": false,
             "text-ignore-placement": false,
             "text-padding": 1,
@@ -1420,7 +1434,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
           paint: {
             "text-color": MAP_NAVY,
             "text-halo-color": "#f4f1ea",
-            "text-halo-width": 1.5,
+            "text-halo-width": 1.6,
           },
         });
         map.addLayer({
@@ -1470,6 +1484,39 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
           if (typeof id === "string") onActiveRef.current(id);
         });
 
+        const onConceptFeatureClick = (
+          e: maplibregl.MapLayerMouseEvent,
+        ) => {
+          if (toolRef.current !== "subdivide") return;
+          if (subdivideFrontagePickRef.current) return;
+          const f = e.features?.[0];
+          const id = f?.properties?.id;
+          const kind = f?.properties?.kind;
+          if (typeof id !== "string" || typeof kind !== "string") return;
+          if (
+            kind !== "residential_lot" &&
+            kind !== "commercial_lot" &&
+            kind !== "drainage_reservation" &&
+            kind !== "green" &&
+            kind !== "road"
+          ) {
+            return;
+          }
+          e.originalEvent?.stopPropagation?.();
+          const acresRaw = f?.properties?.acres;
+          const acres =
+            typeof acresRaw === "number"
+              ? acresRaw
+              : Number(acresRaw) || 0;
+          const label =
+            typeof f?.properties?.label === "string"
+              ? f.properties.label
+              : id;
+          subdivideConceptClickRef.current({ id, kind, label, acres });
+        };
+        map.on("click", SUBDIVIDE_CONCEPT_FILL_ID, onConceptFeatureClick);
+        map.on("click", SUBDIVIDE_CONCEPT_LABEL_ID, onConceptFeatureClick);
+
         map.on("click", "parcels-fill", (e) => {
           const f = e.features?.[0];
           const propId = f?.properties?.prop_id;
@@ -1488,6 +1535,43 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                 lat: e.lngLat.lat,
               });
               return;
+            }
+            // When a concept is on the map, prefer inspecting proposed lots
+            // over toggling the original CAD parcel under the overlay.
+            if (subdivideHasConceptRef.current && e.point) {
+              const hits = map.queryRenderedFeatures(e.point, {
+                layers: [
+                  SUBDIVIDE_CONCEPT_FILL_ID,
+                  SUBDIVIDE_CONCEPT_LABEL_ID,
+                ].filter((id) => !!map.getLayer(id)),
+              });
+              const hit = hits.find((hf) => {
+                const k = hf.properties?.kind;
+                return (
+                  k === "residential_lot" ||
+                  k === "commercial_lot" ||
+                  k === "drainage_reservation" ||
+                  k === "green" ||
+                  k === "road"
+                );
+              });
+              if (hit?.properties?.id) {
+                const acresRaw = hit.properties.acres;
+                const acres =
+                  typeof acresRaw === "number"
+                    ? acresRaw
+                    : Number(acresRaw) || 0;
+                subdivideConceptClickRef.current({
+                  id: String(hit.properties.id),
+                  kind: String(hit.properties.kind),
+                  label:
+                    typeof hit.properties.label === "string"
+                      ? hit.properties.label
+                      : String(hit.properties.id),
+                  acres,
+                });
+                return;
+              }
             }
             subdivideToggleRef.current({
               propId,
@@ -2540,9 +2624,11 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         map.setPaintProperty(SUBDIVIDE_CONCEPT_FILL_ID, "fill-opacity", [
           "case",
           ["==", ["get", "kind"], "parent"],
-          0.06,
+          0.02,
           ["==", ["get", "kind"], "road"],
           Math.min(0.95, baseOp + 0.2),
+          ["==", ["get", "kind"], "drainage_reservation"],
+          Math.min(0.85, baseOp + 0.12),
           [
             "case",
             ["boolean", ["get", "highlighted"], false],
@@ -2964,6 +3050,12 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       if (alt) fitSubdivideConceptOnce(alt.features);
     }
 
+    subdivideConceptClickRef.current = (props) => {
+      setSubdivideHighlightId(props.id);
+      onSubdivideSectionChangeRef.current?.("results");
+      onSubdivideMapActionChangeRef.current?.(null);
+    };
+
     subdivideFrontageClickRef.current = (pt) => {
       if (!subdivideFrontageDraft) {
         setSubdivideFrontageDraft(pt);
@@ -2971,7 +3063,14 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       }
       setSubdivideCommercial((prev) => ({
         ...prev,
-        mode: "frontage",
+        // Keep acres/% mode for residential entrance picks; only force
+        // frontage mode when Mixed/Commercial already uses that allocation.
+        mode:
+          subdivideGoal === "mixed" || subdivideGoal === "commercial"
+            ? prev.mode === "frontage"
+              ? "frontage"
+              : prev.mode
+            : prev.mode,
         frontage: { a: subdivideFrontageDraft, b: pt },
       }));
       setSubdivideFrontageDraft(null);

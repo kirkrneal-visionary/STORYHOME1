@@ -1,9 +1,8 @@
 /**
  * Subdivide layout_v1 — coordinated concept geometry inside the parent tract.
  *
- * Entrances + connected roads, lots along roads (clipped inside parent),
- * optional commercial frontage strip, green + drainage reservations.
- * Not a plat / not county-approved.
+ * Sequence: terrain/drainage analysis → frontage/entrance → roads →
+ * drainage reservation → lots (clipped inside parent). Not a plat.
  */
 
 import {
@@ -19,6 +18,7 @@ import type {
   SubdivideConceptKind,
   SubdivideDevGoal,
   SubdividePriorities,
+  SubdivideRoadsContext,
   SubdivideTerrainContext,
 } from "@/lib/shi/subdivide-concept";
 
@@ -39,6 +39,13 @@ export type LayoutBuildArgs = {
   priorities: SubdividePriorities;
   rowWidthFt: number;
   terrain: SubdivideTerrainContext | null;
+  /** Observed mapped corridor frontage (TxDOT) — not legal access. */
+  mappedRoads?: SubdivideRoadsContext | null;
+  /**
+   * Optional user entrance override (midpoint of a picked edge).
+   * When set, roads regenerate from this access rather than the longest edge.
+   */
+  preferredEntrance?: { lng: number; lat: number } | null;
 };
 
 export type LayoutBuildResult = {
@@ -371,6 +378,7 @@ function ringsOverlapLots(
     lat: candidate.reduce((s, p) => s + p.lat, 0) / candidate.length,
   };
   for (const occ of occupied) {
+    if (occ.length < 3) continue;
     const oLocal = occ.map((p) => toLocal(frame, p));
     const oMinX = Math.min(...oLocal.map((p) => p.x));
     const oMaxX = Math.max(...oLocal.map((p) => p.x));
@@ -385,6 +393,15 @@ function ringsOverlapLots(
       lat: occ.reduce((s, p) => s + p.lat, 0) / occ.length,
     };
     if (pointInPolygon(occCentroid, candidate)) return true;
+    // Inset sample points (70% toward centroid) catch partial overlaps
+    // without rejecting merely adjacent lots.
+    for (const p of candidate) {
+      const inset = {
+        lng: candCentroid.lng + (p.lng - candCentroid.lng) * 0.7,
+        lat: candCentroid.lat + (p.lat - candCentroid.lat) * 0.7,
+      };
+      if (pointInPolygon(inset, occ)) return true;
+    }
   }
   return false;
 }
@@ -466,6 +483,7 @@ function traceSegmentsAcrossParent(
   dir: Vec,
   extent: number,
   step = 12,
+  forbid?: (p: Vec) => boolean,
 ): Vec[][] {
   const u = norm(dir);
   const segments: Vec[][] = [];
@@ -474,7 +492,9 @@ function traceSegmentsAcrossParent(
   const steps = Math.ceil((extent * 2) / step) + 1;
   for (let i = 0; i <= steps; i++) {
     const p = add(start, scale(u, i * step));
-    if (localInParent(frame, rings, p)) {
+    const ok =
+      localInParent(frame, rings, p) && !(forbid && forbid(p));
+    if (ok) {
       cur.push(p);
     } else if (cur.length >= 2) {
       segments.push(cur);
@@ -487,39 +507,142 @@ function traceSegmentsAcrossParent(
   return segments;
 }
 
+type SiteTerrainAnalysis = {
+  terrainAware: boolean;
+  downhill: Vec;
+  /** Contour-ish direction (perp downhill) for gentler road alignment. */
+  contour: Vec;
+  drainageCells: Vec[];
+  drainageCentroid: Vec | null;
+  note: string;
+};
+
 /**
- * Dense road grid clipped to the parent — parallel aisles + connectors.
- * Spacing follows lot depth so lots can pack along both sides.
+ * Coarse spatial terrain read from 3DEP summary (aspect + slope bands).
+ * Does not use MapLibre relief exaggeration. When terrain is missing, returns
+ * a basic southern bias and terrainAware=false.
  */
-function buildSiteRoadGrid(
+function analyzeSiteTerrain(
   frame: LocalFrame,
   rings: LayoutRingSet,
   box: { minX: number; maxX: number; minY: number; maxY: number },
-  aisleDir: Vec,
+  terrain: SubdivideTerrainContext | null,
+): SiteTerrainAnalysis {
+  const downhill = norm(aspectDownhill(terrain));
+  const contour = norm(perp(downhill));
+  if (!terrain) {
+    return {
+      terrainAware: false,
+      downhill,
+      contour,
+      drainageCells: [],
+      drainageCentroid: null,
+      note: "Basic layout without terrain analysis — 3DEP parcel stats unavailable.",
+    };
+  }
+
+  const siteW = box.maxX - box.minX;
+  const siteH = box.maxY - box.minY;
+  const step = Math.max(18, Math.min(siteW, siteH) / 14);
+  const scored: Array<{ c: Vec; score: number }> = [];
+  for (let x = box.minX + step * 0.5; x < box.maxX; x += step) {
+    for (let y = box.minY + step * 0.5; y < box.maxY; y += step) {
+      const c = { x, y };
+      if (!localInParent(frame, rings, c)) continue;
+      // Higher score = further downhill (flow-path proxy from aspect summary).
+      const score = c.x * downhill.x + c.y * downhill.y;
+      scored.push({ c, score });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score);
+  // Steeper sites reserve a larger downhill share for drainage corridors.
+  const frac =
+    terrain.meanSlopePct >= 8 ? 0.2 : terrain.meanSlopePct >= 4 ? 0.16 : 0.12;
+  const take = Math.max(3, Math.floor(scored.length * frac));
+  const drainageCells = scored.slice(0, take).map((s) => s.c);
+  let drainageCentroid: Vec | null = null;
+  if (drainageCells.length) {
+    drainageCentroid = {
+      x: drainageCells.reduce((s, p) => s + p.x, 0) / drainageCells.length,
+      y: drainageCells.reduce((s, p) => s + p.y, 0) / drainageCells.length,
+    };
+  }
+  return {
+    terrainAware: true,
+    downhill,
+    contour,
+    drainageCells,
+    drainageCentroid,
+    note: `3DEP Calculated terrain used (mean slope ~${terrain.meanSlopePct.toFixed(1)}%, aspect ${terrain.aspectSummary}). Visual Relief exaggeration not used.`,
+  };
+}
+
+function inDrainageCorridor(
+  analysis: SiteTerrainAnalysis,
+  p: Vec,
+  radiusM: number,
+): boolean {
+  if (!analysis.drainageCells.length) return false;
+  const r2 = radiusM * radiusM;
+  for (const c of analysis.drainageCells) {
+    const dx = p.x - c.x;
+    const dy = p.y - c.y;
+    if (dx * dx + dy * dy <= r2) return true;
+  }
+  return false;
+}
+
+/**
+ * Connected road network from a chosen entrance, clipped to the parent.
+ * Terrain-aware: aisle direction blends toward contour; segments skip the
+ * downhill drainage corridor. Basic (no 3DEP): covers the site from the
+ * entrance edge without claiming terrain analysis.
+ */
+function buildConnectedRoadNetwork(
+  frame: LocalFrame,
+  rings: LayoutRingSet,
+  box: { minX: number; maxX: number; minY: number; maxY: number },
+  entrance: Vec,
+  inward: Vec,
+  edgeDir: Vec,
   lotDepthM: number,
   rowWidthM: number,
   priorities: SubdividePriorities,
+  analysis: SiteTerrainAnalysis,
 ): Vec[][] {
-  const across = norm(perp(aisleDir));
   const siteW = box.maxX - box.minX;
   const siteH = box.maxY - box.minY;
-  const extent = Math.hypot(siteW, siteH) * 0.65;
-  const center = {
-    x: (box.minX + box.maxX) / 2,
-    y: (box.minY + box.maxY) / 2,
-  };
+  const siteDiag = Math.hypot(siteW, siteH);
+  const corridorR =
+    Math.max(20, Math.min(siteW, siteH) * 0.11) *
+    (priorities.followTerrain ? 1.15 : analysis.terrainAware ? 0.9 : 0.4);
+  const forbid =
+    analysis.terrainAware
+      ? (p: Vec) => inDrainageCorridor(analysis, p, corridorR)
+      : undefined;
 
-  // One aisle per double-loaded block: depth + ROW + depth + margin.
-  let aisleSpacing =
-    lotDepthM * 2 + rowWidthM + (priorities.moreLots ? 8 : 18);
-  if (priorities.lessRoad) aisleSpacing *= 1.45;
-  aisleSpacing = Math.max(rowWidthM + 40, Math.min(aisleSpacing, 220));
-
-  const crossSpacing = priorities.lessRoad
-    ? Math.max(120, aisleSpacing * 1.6)
-    : priorities.moreLots
-      ? Math.max(70, aisleSpacing * 0.85)
-      : Math.max(90, aisleSpacing * 1.1);
+  // Match layout_v1 aisle orientation (#370), then optionally blend to contour.
+  let aisleDir = norm(inward);
+  if (Math.abs(aisleDir.x * edgeDir.x + aisleDir.y * edgeDir.y) > 0.85) {
+    aisleDir = perp(edgeDir);
+  }
+  const elongated =
+    Math.max(siteW, siteH) / Math.max(1, Math.min(siteW, siteH));
+  if (elongated > 1.35) {
+    aisleDir = siteW >= siteH ? { x: 1, y: 0 } : { x: 0, y: 1 };
+  }
+  if (analysis.terrainAware) {
+    const blend = priorities.followTerrain ? 0.7 : 0.3;
+    const blended = norm({
+      x: aisleDir.x * (1 - blend) + analysis.contour.x * blend,
+      y: aisleDir.y * (1 - blend) + analysis.contour.y * blend,
+    });
+    // Keep travel into the site from the entrance.
+    aisleDir =
+      blended.x * inward.x + blended.y * inward.y >= 0
+        ? blended
+        : scale(blended, -1);
+  }
 
   const roads: Vec[][] = [];
   const pushUnique = (seg: Vec[]) => {
@@ -537,6 +660,26 @@ function buildSiteRoadGrid(
     if (!dup) roads.push(seg);
   };
 
+  // Site-covering aisles + connectors (clipped; drainage corridor skipped).
+  let aisleSpacing =
+    lotDepthM * 2 + rowWidthM + (priorities.moreLots ? 8 : 18);
+  if (priorities.lessRoad) aisleSpacing *= 1.45;
+  if (analysis.terrainAware && priorities.followTerrain) aisleSpacing *= 1.12;
+  aisleSpacing = Math.max(rowWidthM + 40, Math.min(aisleSpacing, 220));
+
+  const crossSpacing = priorities.lessRoad
+    ? Math.max(120, aisleSpacing * 1.6)
+    : priorities.moreLots
+      ? Math.max(70, aisleSpacing * 0.85)
+      : Math.max(90, aisleSpacing * 1.1);
+
+  const across = norm(perp(aisleDir));
+  const extent = siteDiag * 0.65;
+  const center = {
+    x: (box.minX + box.maxX) / 2,
+    y: (box.minY + box.maxY) / 2,
+  };
+
   const aisleReach = Math.max(siteW, siteH) * 0.55;
   for (let o = -aisleReach; o <= aisleReach + 1; o += aisleSpacing) {
     const origin = add(center, scale(across, o));
@@ -546,6 +689,8 @@ function buildSiteRoadGrid(
       origin,
       aisleDir,
       extent,
+      12,
+      forbid,
     )) {
       pushUnique(seg);
     }
@@ -560,12 +705,39 @@ function buildSiteRoadGrid(
       origin,
       across,
       extent,
+      12,
+      forbid,
     )) {
-      // Keep connectors that actually span a useful distance
       if (polylineLength(seg) >= Math.min(40, aisleSpacing * 0.35)) {
         pushUnique(seg);
       }
     }
+  }
+
+  // Entrance stub into the network (highway edge ≠ automatic legal access).
+  const nearest = nearestOnRoads(roads, entrance);
+  if (nearest && len(sub(nearest.p, entrance)) > 6) {
+    const stub = spineFromEntrance(
+      frame,
+      rings,
+      entrance,
+      norm(sub(nearest.p, entrance)),
+      len(sub(nearest.p, entrance)) + 8,
+      8,
+    );
+    if (stub.length >= 2) roads.unshift(stub);
+  } else if (roads.length === 0) {
+    const spineBudget =
+      Math.min(siteDiag * 0.72, Math.max(siteW, siteH) * 0.85) *
+      (priorities.lessRoad ? 0.75 : 1);
+    const primary = spineFromEntrance(
+      frame,
+      rings,
+      entrance,
+      aisleDir,
+      spineBudget,
+    );
+    if (primary.length >= 2) pushUnique(primary);
   }
 
   return roads;
@@ -608,6 +780,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     priorities,
     rowWidthFt,
     terrain,
+    mappedRoads = null,
+    preferredEntrance = null,
   } = args;
 
   const assumptions: string[] = [];
@@ -652,7 +826,15 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   const siteDiag = Math.hypot(siteW, siteH);
   const center = centroidLocal(ringsL);
 
-  // Candidate frontage edges (longest first) — try each until commercial fits
+  // Terrain / drainage analysis BEFORE roads and lots.
+  const terrainAnalysis = analyzeSiteTerrain(frame, rings, box, terrain);
+  if (terrainAnalysis.terrainAware) {
+    assumptions.push(terrainAnalysis.note);
+  } else {
+    gaps.push(terrainAnalysis.note);
+  }
+
+  // Candidate frontage edges (longest first) — prefer edges near mapped roads.
   const edgeCandidates: Array<{ a: Vec; b: Vec; length: number }> = [];
   for (const ring of ringsL) {
     for (let i = 0; i < ring.length; i++) {
@@ -666,30 +848,63 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
 
   let frontage = edgeCandidates[0] ?? longestEdgeLocal(ringsL);
   let frontageHonesty: SubdivideHonestyTag = "Assumption";
-  if (
-    commercial.mode === "frontage" &&
-    commercial.frontage &&
-    (goal === "mixed" || goal === "commercial")
-  ) {
-    frontage = {
-      a: toLocal(frame, {
-        lat: commercial.frontage.a.lat,
-        lng: commercial.frontage.a.lng,
-      }),
-      b: toLocal(frame, {
-        lat: commercial.frontage.b.lat,
-        lng: commercial.frontage.b.lng,
-      }),
-      length: 0,
-    };
-    frontage.length = len(sub(frontage.b, frontage.a));
+  const userEdge =
+    commercial.frontage != null
+      ? {
+          a: toLocal(frame, {
+            lat: commercial.frontage.a.lat,
+            lng: commercial.frontage.a.lng,
+          }),
+          b: toLocal(frame, {
+            lat: commercial.frontage.b.lat,
+            lng: commercial.frontage.b.lng,
+          }),
+          length: 0,
+        }
+      : null;
+  if (userEdge) {
+    userEdge.length = len(sub(userEdge.b, userEdge.a));
+    if (userEdge.length >= 5) {
+      frontage = userEdge;
+      frontageHonesty =
+        commercial.mode === "frontage" ? "Observed" : "Assumption";
+      assumptions.push(
+        "Entrance uses the user-picked frontage segment — still proposed, not a driveway permit.",
+      );
+    }
+  } else if (preferredEntrance) {
+    const pref = toLocal(frame, {
+      lat: preferredEntrance.lat,
+      lng: preferredEntrance.lng,
+    });
+    let best: { a: Vec; b: Vec; length: number; d: number } | null = null;
+    for (const e of edgeCandidates) {
+      const mid = scale(add(e.a, e.b), 0.5);
+      const d = len(sub(mid, pref));
+      if (!best || d < best.d) best = { ...e, d };
+    }
+    if (best) {
+      frontage = { a: best.a, b: best.b, length: best.length };
+      frontageHonesty = "Assumption";
+      assumptions.push(
+        "Entrance biased to the user-chosen access point — proposed, not verified legal access.",
+      );
+    }
+  } else if (mappedRoads && mappedRoads.roads.length > 0) {
+    // Prefer a long edge when mapped corridor frontage exists (highway ≠ automatic entrance).
+    frontage = edgeCandidates[0] ?? frontage;
     frontageHonesty = "Observed";
+    assumptions.push(
+      `Mapped corridor frontage Observed (~${Math.round(mappedRoads.totalApproxFrontageFt)} ft: ${mappedRoads.roads
+        .slice(0, 2)
+        .map((r) => r.routeId)
+        .join(", ")}) — a nearby highway is not automatically an available entrance.`,
+    );
   } else if (goal === "mixed" || goal === "commercial") {
     assumptions.push(
       "Commercial frontage uses a long parent edge (Assumption) — not a driveway permit.",
     );
   }
-  void frontageHonesty;
 
   if (!frontage || frontage.length < 5) {
     gaps.push("Could not derive a frontage edge.");
@@ -737,42 +952,21 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   );
   const lotDepthUse = (targetAcres * SQ_M_PER_ACRE) / lotFrontageM;
 
-  // Road network: site-wide aisle grid clipped to parent (handles notches / multi-ring).
-  // Prefer aisles roughly perpendicular to the chosen frontage so lots face the entrance edge.
-  let aisleDir = inward;
-  if (Math.abs(aisleDir.x * edgeDir.x + aisleDir.y * edgeDir.y) > 0.85) {
-    aisleDir = perp(edgeDir);
-  }
-  // Align aisles to the longer site axis when the parent is strongly elongated.
-  const elongated = Math.max(siteW, siteH) / Math.max(1, Math.min(siteW, siteH));
-  if (elongated > 1.35) {
-    aisleDir = siteW >= siteH ? { x: 1, y: 0 } : { x: 0, y: 1 };
-  }
-
-  const roads: Vec[][] = buildSiteRoadGrid(
+  // Roads after terrain analysis — connected from entrance; avoid drainage corridor.
+  const roads: Vec[][] = buildConnectedRoadNetwork(
     frame,
     rings,
     box,
-    aisleDir,
+    edgeMid,
+    inward,
+    edgeDir,
     lotDepthUse,
     rowWidthM,
     priorities,
+    terrainAnalysis,
   );
 
-  // Entrance stub: connect frontage mid-point to the nearest road.
-  const nearest = nearestOnRoads(roads, edgeMid);
-  if (nearest && len(sub(nearest.p, edgeMid)) > 6) {
-    const stub = spineFromEntrance(
-      frame,
-      rings,
-      edgeMid,
-      norm(sub(nearest.p, edgeMid)),
-      len(sub(nearest.p, edgeMid)) + 8,
-      8,
-    );
-    if (stub.length >= 2) roads.unshift(stub);
-  } else if (roads.length === 0) {
-    // Fallback spine when the grid finds nothing (degenerate parent).
+  if (roads.length === 0) {
     const spineBudget =
       Math.min(siteDiag * 0.72, Math.max(siteW, siteH) * 0.85) *
       (priorities.lessRoad ? 0.75 : 1);
@@ -786,25 +980,21 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     if (primary.length >= 2) roads.push(primary);
   }
 
-  // Follow-terrain: gently bias the longest road tip downhill (no forced cul-de-sacs).
-  if (priorities.followTerrain && roads.length > 0) {
-    let longestIdx = 0;
-    let longestLen = 0;
-    for (let i = 0; i < roads.length; i++) {
-      const L = polylineLength(roads[i]!);
-      if (L > longestLen) {
-        longestLen = L;
-        longestIdx = i;
+  // Flag unresolved drainage crossings (road points that still enter corridor).
+  if (terrainAnalysis.terrainAware && terrainAnalysis.drainageCells.length) {
+    const corridorR = Math.max(22, Math.min(siteW, siteH) * 0.12);
+    let crossingHits = 0;
+    for (const cl of roads) {
+      for (const p of cl) {
+        if (inDrainageCorridor(terrainAnalysis, p, corridorR * 0.7)) {
+          crossingHits += 1;
+        }
       }
     }
-    const primary = roads[longestIdx]!;
-    if (primary.length >= 4) {
-      const down = norm(aspectDownhill(terrain));
-      const tip = primary[primary.length - 1]!;
-      const nudged = add(tip, scale(down, 18));
-      if (localInParent(frame, rings, nudged)) {
-        roads[longestIdx] = [...primary.slice(0, -1), nudged];
-      }
+    if (crossingHits > 4) {
+      gaps.push(
+        `Proposed roads approach a potential drainage corridor (${crossingHits} sample hits) — crossing design Unresolved (not ordinary road surface).`,
+      );
     }
   }
 
@@ -945,23 +1135,34 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     const buf = bufferPolyline(cl, halfRow);
     if (buf) {
       const bufLL = buf.map((p) => toLatLng(frame, p));
-      const insideCorners = bufLL.filter((p) => pointInAny(rings, p)).length;
-      if (insideCorners >= Math.ceil(bufLL.length * 0.6)) {
-        const clipped = bufLL.filter((p) => pointInAny(rings, p));
-        if (clipped.length >= 4) {
-          const acres = acresOfRing(clipped);
-          roadRowAcres += acres;
-          features.push(
-            polyFeature(clipped, {
-              kind: "road",
-              id: `ROW${roadN}`,
-              label: `Proposed ROW ${roadN} · ${acres.toFixed(2)} ac`,
-              acres: Number(acres.toFixed(4)),
-              honesty: "Assumption",
-              altId,
-            }),
-          );
-          occupied.push(clipped);
+      if (allCornersInside(rings, bufLL)) {
+        const acres = acresOfRing(bufLL);
+        roadRowAcres += acres;
+        features.push(
+          polyFeature(bufLL, {
+            kind: "road",
+            id: `ROW${roadN}`,
+            label: `Proposed ROW ${roadN} · ${acres.toFixed(2)} ac`,
+            acres: Number(acres.toFixed(4)),
+            honesty: "Assumption",
+            altId,
+          }),
+        );
+        occupied.push(bufLL);
+      } else {
+        // Approximate ROW acres from length×width; keep a slim occupancy
+        // band so lots do not sit on the centerline (no invalid filler poly).
+        const approxAc =
+          (polylineLength(cl) * rowWidthM) / SQ_M_PER_ACRE;
+        roadRowAcres += approxAc;
+        const slim = bufferPolyline(cl, Math.max(3, halfRow * 0.55));
+        if (slim) {
+          const slimLL = slim.map((p) => toLatLng(frame, p));
+          const inside = slimLL.filter((p) => pointInAny(rings, p));
+          if (inside.length >= 4) {
+            // Occupancy only — do not render a corner-clipped polygon.
+            occupied.push(inside);
+          }
         }
       }
     }
@@ -1022,10 +1223,16 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     maxPockets: number,
   ): number {
     let placedAcres = 0;
-    let n = 0;
+    let n = features.filter((f) => f.properties.kind === kind).length;
+    const startN = n;
     const candidates = collectPocketCandidates(bias, occupied);
     for (const { c } of candidates) {
-      if (placedAcres >= targetAcres * 0.92 || n >= maxPockets) break;
+      if (
+        placedAcres >= targetAcres * 0.92 ||
+        n - startN >= maxPockets
+      ) {
+        break;
+      }
       const remain = Math.max(0.35, targetAcres - placedAcres);
       const ok = tryPocketAt(c, remain, occupied);
       if (!ok) continue;
@@ -1039,8 +1246,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
             ? `Green space · ${acres.toFixed(2)} ac`
             : `Green space ${n} · ${acres.toFixed(2)} ac`
           : n === 1
-            ? `Drainage reservation · ${acres.toFixed(2)} ac`
-            : `Drainage reservation ${n} · ${acres.toFixed(2)} ac`;
+            ? `Potential drainage area · ${acres.toFixed(2)} ac`
+            : `Potential drainage area ${n} · ${acres.toFixed(2)} ac`;
       features.push(
         polyFeature(ok, {
           kind,
@@ -1056,29 +1263,98 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     return placedAcres;
   }
 
-  // Drainage reservation — downhill-biased pocket(s) inside parent
+  // Drainage reservation from terrain analysis (downhill / flow-path cluster) —
+  // not a sized retention pond. Prefer analyzed cells over a random pocket.
   const drainTarget = parentAcres * drainageFraction(priorities);
-  const drainageAcres = placeReservePockets(
-    "drainage_reservation",
-    norm(aspectDownhill(terrain)),
-    drainTarget,
-    "D",
-    "Unresolved",
-    priorities.followTerrain ? 3 : 2,
-  );
+  let drainageAcres = 0;
+  {
+    const seeds =
+      terrainAnalysis.drainageCells.length > 0
+        ? terrainAnalysis.drainageCells
+        : terrainAnalysis.drainageCentroid
+          ? [terrainAnalysis.drainageCentroid]
+          : [];
+    if (seeds.length) {
+      const candidates = seeds.map((c) => ({
+        c,
+        score: c.x * terrainAnalysis.downhill.x + c.y * terrainAnalysis.downhill.y,
+      }));
+      candidates.sort((a, b) => b.score - a.score);
+      let n = 0;
+      for (const { c } of candidates) {
+        if (drainageAcres >= drainTarget * 0.92 || n >= 2) break;
+        const remain = Math.max(0.35, drainTarget - drainageAcres);
+        const ok = tryPocketAt(c, remain, occupied);
+        if (!ok) continue;
+        const acres = acresOfRing(ok);
+        if (acres < 0.25) continue;
+        // Reject pockets that sit on a road centerline.
+        const cLocal = ok.map((p) => toLocal(frame, p));
+        const mid = {
+          x: cLocal.reduce((s, p) => s + p.x, 0) / cLocal.length,
+          y: cLocal.reduce((s, p) => s + p.y, 0) / cLocal.length,
+        };
+        let onRoad = false;
+        for (const road of roads) {
+          for (let i = 0; i < road.length - 1; i++) {
+            if (distPointSeg(mid, road[i]!, road[i + 1]!) < halfRow + 4) {
+              onRoad = true;
+              break;
+            }
+          }
+          if (onRoad) break;
+        }
+        if (onRoad) continue;
+        n += 1;
+        drainageAcres += acres;
+        features.push(
+          polyFeature(ok, {
+            kind: "drainage_reservation",
+            id: `D${n}`,
+            label:
+              n === 1
+                ? `Potential drainage area · ${acres.toFixed(2)} ac`
+                : `Potential drainage area ${n} · ${acres.toFixed(2)} ac`,
+            acres: Number(acres.toFixed(4)),
+            honesty: "Unresolved",
+            altId,
+          }),
+        );
+        occupied.push(ok);
+      }
+    }
+    if (drainageAcres <= 0) {
+      drainageAcres = placeReservePockets(
+        "drainage_reservation",
+        terrainAnalysis.downhill,
+        drainTarget,
+        "D",
+        "Unresolved",
+        priorities.followTerrain || terrainAnalysis.terrainAware ? 2 : 1,
+      );
+    }
+  }
   if (drainageAcres <= 0) {
-    gaps.push("Drainage reservation pocket could not fit inside parent.");
+    gaps.push("Potential drainage area could not fit inside parent.");
+  } else if (!terrainAnalysis.terrainAware) {
+    assumptions.push(
+      "Potential drainage area placed with a basic downhill assumption — not a designed retention pond.",
+    );
+  } else {
+    assumptions.push(
+      "Potential drainage area follows 3DEP downhill / flow-path cluster — not a designed retention pond or volume.",
+    );
   }
 
   // Green reservation — uphill / opposite bias (before lots so parks are reserved)
   const greenTarget = parentAcres * greenFraction(priorities);
   let greenAcres = placeReservePockets(
     "green",
-    scale(norm(aspectDownhill(terrain)), -1),
+    scale(terrainAnalysis.downhill, -1),
     greenTarget,
     "G",
     "Assumption",
-    priorities.moreGreen ? 4 : 3,
+    priorities.moreGreen ? 3 : 2,
   );
 
   // Residential lots along roads (cumulative distance — segments are short steps)
@@ -1179,8 +1455,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     );
   }
 
-  // Leftover open-space fill — turn unused interior into green cells so the
-  // concept plan reads as a full site, not a sparse corner sketch.
+  // Leftover open-space fill — larger cells than lot packing so it reads as
+  // open space, not a second grid of proposed lots.
   {
     const usedSoFar =
       trimmed.reduce((s, l) => s + l.acres, 0) +
@@ -1189,21 +1465,24 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       greenAcres +
       drainageAcres;
     const leftover = Math.max(0, parentAcres - usedSoFar);
-    // Keep a small edge remainder; fill most leftover as green open space.
     const fillTarget = Math.max(
       0,
       leftover - Math.min(2.5, parentAcres * 0.04),
     );
     if (fillTarget > 0.5) {
       const cellAcres = Math.min(
-        1.25,
-        Math.max(0.4, fillTarget / Math.max(4, Math.ceil(fillTarget / 1.0))),
+        1.5,
+        Math.max(0.55, fillTarget / Math.max(4, Math.ceil(fillTarget / 1.2))),
       );
       const side = Math.sqrt(cellAcres * SQ_M_PER_ACRE);
-      const step = side * 0.92;
+      const step = side * 0.95;
       let gN = features.filter((f) => f.properties.kind === "green").length;
       let filled = 0;
-      for (let x = box.minX + side * 0.55; x < box.maxX && filled < fillTarget; x += step) {
+      for (
+        let x = box.minX + side * 0.55;
+        x < box.maxX && filled < fillTarget;
+        x += step
+      ) {
         for (
           let y = box.minY + side * 0.55;
           y < box.maxY && filled < fillTarget;
@@ -1211,6 +1490,16 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         ) {
           const c = { x, y };
           if (!localInParent(frame, rings, c)) continue;
+          if (
+            terrainAnalysis.terrainAware &&
+            inDrainageCorridor(
+              terrainAnalysis,
+              c,
+              Math.max(18, Math.min(siteW, siteH) * 0.1),
+            )
+          ) {
+            continue;
+          }
           const h = side / 2;
           const rectL = [
             { x: c.x - h, y: c.y - h },
@@ -1222,7 +1511,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           if (!allCornersInside(rings, rect)) continue;
           if (ringsOverlapLots(rect, occupied, frame)) continue;
           const acres = acresOfRing(rect);
-          if (acres < 0.25) continue;
+          if (acres < 0.35) continue;
           gN += 1;
           filled += acres;
           greenAcres += acres;
@@ -1259,11 +1548,6 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   if (trimmed.length === 0 && goal !== "commercial") {
     gaps.push(
       "No residential lots fit along proposed roads inside the parent — try a smaller target lot or less green.",
-    );
-  }
-  if (!terrain) {
-    gaps.push(
-      "3DEP parcel terrain unavailable — drainage pocket uses southern/downhill assumption only.",
     );
   }
   gaps.push(
