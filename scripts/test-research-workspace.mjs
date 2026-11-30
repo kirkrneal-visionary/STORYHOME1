@@ -142,6 +142,7 @@ assert.match(map, /data-map-toolbox/);
 assert.match(map, /data-map-tool="hand"/);
 assert.match(map, /data-map-tool="measure"/);
 assert.match(map, /data-map-tool="draw"/);
+assert.match(map, /data-map-tool="subdivide"/);
 assert.doesNotMatch(map, /data-map-lidar-cut/);
 assert.match(map, /data-map-measure-undo/);
 assert.match(map, /data-map-measure-redo/);

@@ -10,6 +10,7 @@ import {
 import maplibregl from "maplibre-gl";
 import type { FeatureCollection, Geometry } from "geojson";
 import {
+  Combine,
   Grid3x3,
   Hand,
   Layers,
@@ -23,6 +24,29 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import {
+  ShiSubdivideDesk,
+  type SubdivideSiteContext,
+} from "@/components/broker/intelligence/ShiSubdivideDesk";
+import {
+  shiEnvironmentAtPoint,
+  shiFloodAtPoint,
+  shiGetProperty,
+  shiSubdivideAtlas14,
+  shiSubdivideNlcd,
+  shiSubdivideSoils,
+  shiSubdivideTopology,
+} from "@/lib/shi/client";
+import type { FloodFact } from "@/lib/shi/flood-fema";
+import type { EnvironmentDesk } from "@/lib/shi/environment-desk";
+import type { SubdivideTopologyResult } from "@/lib/shi/subdivide-topology";
+import {
+  DEFAULT_SUBDIVIDE_LOT_GOALS,
+  SUBDIVIDE_MAX_SELECTION,
+  subdivideParcelKey,
+  type SubdivideLotGoals,
+  type SubdivideSelectedParcel,
+} from "@/lib/shi/subdivide-desk";
 import {
   EAST_TEXAS_CENTER,
   EAST_TEXAS_DEFAULT_ZOOM,
@@ -227,11 +251,21 @@ function scheduleResearchMapResizes(
   };
 }
 
-type DrawTool = "pan" | "radius" | "rectangle" | "freehand" | "measure";
+type DrawTool =
+  | "pan"
+  | "radius"
+  | "rectangle"
+  | "freehand"
+  | "measure"
+  | "subdivide";
 type DrawFamilyTool = "radius" | "rectangle" | "freehand";
 
 function isDrawFamily(tool: DrawTool): tool is DrawFamilyTool {
   return tool === "radius" || tool === "rectangle" || tool === "freehand";
+}
+
+function isSelectTool(tool: DrawTool): boolean {
+  return tool === "pan" || tool === "subdivide";
 }
 
 export type ShiMapSelect = {
@@ -452,6 +486,38 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
     >("idle");
     const [drawWarn, setDrawWarn] = useState("");
     const [boxDraftActive, setBoxDraftActive] = useState(false);
+    const [subdivideParcels, setSubdivideParcels] = useState<
+      SubdivideSelectedParcel[]
+    >([]);
+    const [subdivideTopology, setSubdivideTopology] =
+      useState<SubdivideTopologyResult | null>(null);
+    const [subdivideTopoLoading, setSubdivideTopoLoading] = useState(false);
+    const [subdivideTopoError, setSubdivideTopoError] = useState<string | null>(
+      null,
+    );
+    const [subdivideLotGoals, setSubdivideLotGoals] =
+      useState<SubdivideLotGoals>(DEFAULT_SUBDIVIDE_LOT_GOALS);
+    const [subdivideFlood, setSubdivideFlood] = useState<FloodFact | null>(
+      null,
+    );
+    const [subdivideEnvironment, setSubdivideEnvironment] =
+      useState<EnvironmentDesk | null>(null);
+    const [subdivideSiteContext, setSubdivideSiteContext] =
+      useState<SubdivideSiteContext | null>(null);
+    const [subdividePin, setSubdividePin] = useState<{
+      lat: number;
+      lng: number;
+      countyFips: string;
+    } | null>(null);
+    const subdivideToggleRef = useRef<
+      (sel: {
+        propId: string;
+        source?: string;
+        countyFips?: string;
+        lat: number;
+        lng: number;
+      }) => void
+    >(() => {});
 
     useEffect(() => {
       onSelectRef.current = onSelectParcel;
@@ -1132,17 +1198,31 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         });
 
         map.on("click", "parcels-fill", (e) => {
-          if (toolRef.current !== "pan") return;
           const f = e.features?.[0];
           const propId = f?.properties?.prop_id;
           if (typeof propId !== "string" || !propId) return;
           const srcRaw = f?.properties?.source;
           const fipsRaw = f?.properties?.county_fips;
+          const source =
+            typeof srcRaw === "string" && srcRaw ? srcRaw : undefined;
+          const countyFips =
+            typeof fipsRaw === "string" && fipsRaw ? fipsRaw : undefined;
+          if (toolRef.current === "subdivide") {
+            e.originalEvent?.stopPropagation?.();
+            subdivideToggleRef.current({
+              propId,
+              source,
+              countyFips,
+              lat: e.lngLat.lat,
+              lng: e.lngLat.lng,
+            });
+            return;
+          }
+          if (toolRef.current !== "pan") return;
           onSelectRef.current({
             propId,
-            source: typeof srcRaw === "string" && srcRaw ? srcRaw : undefined,
-            countyFips:
-              typeof fipsRaw === "string" && fipsRaw ? fipsRaw : undefined,
+            source,
+            countyFips,
             lat: e.lngLat.lat,
             lng: e.lngLat.lng,
             preferredSource: preferredSourceRef.current,
@@ -1180,28 +1260,31 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
           });
         });
         map.on("mouseenter", "parcels-fill", () => {
-          if (toolRef.current === "pan")
+          if (isSelectTool(toolRef.current))
             map.getCanvas().style.cursor = "pointer";
         });
         map.on("mouseleave", "parcels-fill", () => {
-          map.getCanvas().style.cursor =
-            toolRef.current === "pan" ? "" : "crosshair";
+          map.getCanvas().style.cursor = isSelectTool(toolRef.current)
+            ? ""
+            : "crosshair";
         });
         map.on("mouseenter", "shi-discover-circle", () => {
           if (toolRef.current === "pan")
             map.getCanvas().style.cursor = "pointer";
         });
         map.on("mouseleave", "shi-discover-circle", () => {
-          map.getCanvas().style.cursor =
-            toolRef.current === "pan" ? "" : "crosshair";
+          map.getCanvas().style.cursor = isSelectTool(toolRef.current)
+            ? ""
+            : "crosshair";
         });
         map.on("mouseenter", "shi-look-circle", () => {
           if (toolRef.current === "pan")
             map.getCanvas().style.cursor = "pointer";
         });
         map.on("mouseleave", "shi-look-circle", () => {
-          map.getCanvas().style.cursor =
-            toolRef.current === "pan" ? "" : "crosshair";
+          map.getCanvas().style.cursor = isSelectTool(toolRef.current)
+            ? ""
+            : "crosshair";
         });
 
         setBaseLayerVisibility(map, baseRef.current, {
@@ -1594,7 +1677,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       if (!map || !ready) return;
       if (tool === "measure" || tool === "freehand") map.doubleClickZoom.disable();
       else map.doubleClickZoom.enable();
-      map.getCanvas().style.cursor = tool === "pan" ? "" : "crosshair";
+      map.getCanvas().style.cursor = isSelectTool(tool) ? "" : "crosshair";
     }, [ready, tool]);
 
     useEffect(() => {
@@ -1802,6 +1885,12 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
           } else {
             setTool("pan");
           }
+        } else if (tool === "subdivide") {
+          if (subdivideParcels.length > 0) {
+            clearSubdivideSelection();
+          } else {
+            exitSubdivide();
+          }
         }
       };
 
@@ -1813,7 +1902,14 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         map.off("mousemove", onMove);
         window.removeEventListener("keydown", onKey);
       };
-    }, [ready, tool, radiusMiles, measurePoints.length, measureRedoStack.length]);
+    }, [
+      ready,
+      tool,
+      radiusMiles,
+      measurePoints.length,
+      measureRedoStack.length,
+      subdivideParcels.length,
+    ]);
 
     // Freehand: shared Draw OS session — snap-seal when tip returns near start.
     useEffect(() => {
@@ -2069,6 +2165,18 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         | undefined;
       if (!src) return;
 
+      if (tool === "subdivide") {
+        src.setData({
+          type: "FeatureCollection",
+          features: subdivideParcels.map((p) => ({
+            type: "Feature" as const,
+            geometry: p.geometry as Geometry,
+            properties: { propId: p.propId, key: p.key },
+          })),
+        });
+        return;
+      }
+
       if (!selected?.geojson) {
         src.setData(EMPTY_FC);
         return;
@@ -2084,7 +2192,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
           },
         ],
       });
-    }, [ready, selected]);
+    }, [ready, selected, tool, subdivideParcels]);
 
     // Frame the selection once when the parcel identity changes — not again when
     // related matches load (that was zooming the desk back out like a re-focus).
@@ -2159,6 +2267,278 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       }
     }, [ready, selectedFitKey]);
 
+    function clearSubdivideSelection() {
+      setSubdivideParcels([]);
+      setSubdivideTopology(null);
+      setSubdivideTopoError(null);
+      setSubdivideTopoLoading(false);
+      setSubdivideFlood(null);
+      setSubdivideEnvironment(null);
+      setSubdivideSiteContext(null);
+      setSubdividePin(null);
+    }
+
+    function exitSubdivide() {
+      clearSubdivideSelection();
+      setSubdivideLotGoals(DEFAULT_SUBDIVIDE_LOT_GOALS);
+      setTool("pan");
+      setDrawWarn("");
+    }
+
+    function enterSubdivide() {
+      clearMeasure();
+      clearFreehandDraft();
+      clearBoxDraft();
+      setDrawWarn("");
+      setChromePanel("tools");
+      setTool("subdivide");
+      // Seed from the open Research parcel when entering empty.
+      setSubdivideParcels((prev) => {
+        if (prev.length > 0 || !selected?.geojson || !selected.source) {
+          return prev;
+        }
+        const key = subdivideParcelKey(selected.source, selected.propId);
+        return [
+          {
+            key,
+            source: selected.source,
+            propId: selected.propId,
+            countyFips: selected.countyFips,
+            legalAcreage: selected.legalAcreage,
+            centroidLat: selected.centroidLat,
+            centroidLng: selected.centroidLng,
+            geometry: selected.geojson,
+            situsAddress: selected.situsAddress,
+          },
+        ];
+      });
+      if (
+        selected?.countyFips &&
+        selected.centroidLat != null &&
+        selected.centroidLng != null
+      ) {
+        setSubdividePin({
+          lat: selected.centroidLat,
+          lng: selected.centroidLng,
+          countyFips: selected.countyFips,
+        });
+      }
+    }
+
+    subdivideToggleRef.current = (sel) => {
+      const source = sel.source || preferredSourceRef.current;
+      if (!source) {
+        setDrawWarn("Parcel source missing — pick a county parcel");
+        return;
+      }
+      const key = subdivideParcelKey(source, sel.propId);
+      setSubdivideParcels((prev) => {
+        if (prev.some((p) => p.key === key)) {
+          return prev.filter((p) => p.key !== key);
+        }
+        if (prev.length >= SUBDIVIDE_MAX_SELECTION) {
+          setDrawWarn(`At most ${SUBDIVIDE_MAX_SELECTION} parcels`);
+          return prev;
+        }
+        setDrawWarn("");
+        // Optimistic stub until property fetch lands.
+        const stub: SubdivideSelectedParcel = {
+          key,
+          source,
+          propId: sel.propId,
+          countyFips: sel.countyFips ?? null,
+          legalAcreage: null,
+          centroidLat: sel.lat,
+          centroidLng: sel.lng,
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [sel.lng - 0.00005, sel.lat - 0.00005],
+                [sel.lng + 0.00005, sel.lat - 0.00005],
+                [sel.lng + 0.00005, sel.lat + 0.00005],
+                [sel.lng - 0.00005, sel.lat + 0.00005],
+                [sel.lng - 0.00005, sel.lat - 0.00005],
+              ],
+            ],
+          },
+          situsAddress: null,
+        };
+        void shiGetProperty({
+          propId: sel.propId,
+          source,
+          countyFips: sel.countyFips,
+          nearLat: sel.lat,
+          nearLng: sel.lng,
+          preferredSource: preferredSourceRef.current,
+        })
+          .then((property) => {
+            if (!property?.geojson) {
+              setDrawWarn(`No geometry for ${sel.propId}`);
+              setSubdivideParcels((cur) => cur.filter((p) => p.key !== key));
+              return;
+            }
+            setSubdivideParcels((cur) =>
+              cur.map((p) =>
+                p.key === key
+                  ? {
+                      key,
+                      source: property.source,
+                      propId: property.propId,
+                      countyFips: property.countyFips,
+                      legalAcreage: property.legalAcreage,
+                      centroidLat: property.centroidLat,
+                      centroidLng: property.centroidLng,
+                      geometry: property.geojson!,
+                      situsAddress: property.situsAddress,
+                    }
+                  : p,
+              ),
+            );
+            if (
+              property.countyFips &&
+              property.centroidLat != null &&
+              property.centroidLng != null
+            ) {
+              setSubdividePin({
+                lat: property.centroidLat,
+                lng: property.centroidLng,
+                countyFips: property.countyFips,
+              });
+            } else if (sel.countyFips) {
+              setSubdividePin({
+                lat: sel.lat,
+                lng: sel.lng,
+                countyFips: sel.countyFips,
+              });
+            }
+          })
+          .catch(() => {
+            setDrawWarn(`Could not load parcel ${sel.propId}`);
+            setSubdivideParcels((cur) => cur.filter((p) => p.key !== key));
+          });
+        return [...prev, stub];
+      });
+    };
+
+    useEffect(() => {
+      if (tool !== "subdivide") return;
+      // Prefer parcels that finished property fetch (real CAD rings, not pin stubs).
+      const forTopo = subdivideParcels.filter((p) => {
+        const ring =
+          p.geometry.type === "Polygon"
+            ? p.geometry.coordinates[0]
+            : p.geometry.coordinates[0]?.[0];
+        if (!ring || ring.length < 4) return false;
+        const lngs = ring.map((c) => c[0]!);
+        const span = Math.max(...lngs) - Math.min(...lngs);
+        return (
+          span > 0.0002 || p.legalAcreage != null || p.situsAddress != null
+        );
+      });
+      if (forTopo.length === 0) {
+        setSubdivideTopology(null);
+        setSubdivideTopoError(null);
+        setSubdivideTopoLoading(false);
+        return;
+      }
+      let cancelled = false;
+      setSubdivideTopoLoading(true);
+      setSubdivideTopoError(null);
+      const t = window.setTimeout(() => {
+        void shiSubdivideTopology({
+          parcels: forTopo.map((p) => ({
+            source: p.source,
+            propId: p.propId,
+            legalAcreage: p.legalAcreage,
+            geometry: p.geometry,
+          })),
+        })
+          .then((body) => {
+            if (cancelled) return;
+            setSubdivideTopology(body.topology);
+            setSubdivideTopoLoading(false);
+          })
+          .catch((e) => {
+            if (cancelled) return;
+            setSubdivideTopoLoading(false);
+            setSubdivideTopoError(
+              e instanceof Error ? e.message : "Topology request failed",
+            );
+          });
+      }, 280);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(t);
+      };
+    }, [tool, subdivideParcels]);
+
+    useEffect(() => {
+      if (tool !== "subdivide" || !subdividePin) {
+        if (tool !== "subdivide") {
+          setSubdivideFlood(null);
+          setSubdivideEnvironment(null);
+          setSubdivideSiteContext(null);
+        }
+        return;
+      }
+      let cancelled = false;
+      const { lat, lng, countyFips } = subdividePin;
+      void shiFloodAtPoint({ countyFips, lat, lng })
+        .then((body) => {
+          if (cancelled) return;
+          setSubdivideFlood(body.flood?.userReveal ? body.flood : null);
+        })
+        .catch(() => {
+          if (!cancelled) setSubdivideFlood(null);
+        });
+      void shiEnvironmentAtPoint({ countyFips, lat, lng })
+        .then((body) => {
+          if (cancelled) return;
+          setSubdivideEnvironment(body.environment ?? null);
+        })
+        .catch(() => {
+          if (!cancelled) setSubdivideEnvironment(null);
+        });
+      setSubdivideSiteContext({
+        soilsHydgrp: null,
+        soilsHonesty: null,
+        atlas24h10yrIn: null,
+        atlasHonesty: null,
+        nlcdLabel: null,
+        nlcdImpervious: null,
+        nlcdHonesty: null,
+        loading: true,
+      });
+      void Promise.allSettled([
+        shiSubdivideSoils({ countyFips, lat, lng }),
+        shiSubdivideAtlas14({ countyFips, lat, lng }),
+        shiSubdivideNlcd({ countyFips, lat, lng }),
+      ]).then(([soilsR, atlasR, nlcdR]) => {
+        if (cancelled) return;
+        const soils = soilsR.status === "fulfilled" ? soilsR.value.soils : null;
+        const atlas =
+          atlasR.status === "fulfilled" ? atlasR.value.atlas14 : null;
+        const nlcd = nlcdR.status === "fulfilled" ? nlcdR.value.nlcd : null;
+        setSubdivideSiteContext({
+          soilsHydgrp: soils?.dominantHydgrp ?? null,
+          soilsHonesty: soils?.honestyDetail ?? null,
+          atlas24h10yrIn:
+            atlas?.depth24hIn?.["10"] != null
+              ? String(atlas.depth24hIn["10"])
+              : null,
+          atlasHonesty: atlas?.honestyDetail ?? null,
+          nlcdLabel: nlcd?.landCoverLabel ?? null,
+          nlcdImpervious: nlcd?.imperviousPct ?? null,
+          nlcdHonesty: nlcd?.honestyDetail ?? null,
+          loading: false,
+        });
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [tool, subdividePin]);
+
     function removeActiveFrame() {
       if (!activeFrameId) return;
       onFramesChange(frames.filter((f) => f.localId !== activeFrameId));
@@ -2231,6 +2611,39 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         ) : null}
 
         <div className="pointer-events-none absolute inset-0 z-10">
+          {tool === "subdivide" && !chromeHidden ? (
+            <div
+              data-subdivide-desk-anchor
+              className="pointer-events-none absolute left-3 top-3 z-[11] max-h-[min(70vh,32rem)] overflow-y-auto"
+            >
+              <ShiSubdivideDesk
+                parcels={subdivideParcels}
+                topology={subdivideTopology}
+                topologyLoading={subdivideTopoLoading}
+                topologyError={subdivideTopoError}
+                lotGoals={subdivideLotGoals}
+                onLotGoalsChange={setSubdivideLotGoals}
+                flood={subdivideFlood}
+                environment={subdivideEnvironment}
+                siteContext={subdivideSiteContext}
+                onClear={clearSubdivideSelection}
+                onRemoveParcel={(key) => {
+                  setSubdivideParcels((prev) => {
+                    const next = prev.filter((p) => p.key !== key);
+                    if (next.length === 0) {
+                      setSubdivideFlood(null);
+                      setSubdivideEnvironment(null);
+                      setSubdivideSiteContext(null);
+                      setSubdividePin(null);
+                      setSubdivideTopology(null);
+                    }
+                    return next;
+                  });
+                }}
+                onExit={exitSubdivide}
+              />
+            </div>
+          ) : null}
           {!chromeHidden ? (
             <div
               data-map-bottom-chrome
@@ -2556,7 +2969,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                       (chromePanel === "tools" || tool !== "pan") &&
                         "story-map-tool-active",
                     )}
-                    title="Tools — Hand, Measure, Draw"
+                    title="Tools — Hand, Measure, Draw, Subdivide"
                   >
                     <Wrench className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">Tools</span>
@@ -2570,6 +2983,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                           clearFreehandDraft();
                           clearBoxDraft();
                           clearMeasure();
+                          if (tool === "subdivide") clearSubdivideSelection();
                           setDrawWarn("");
                           setTool("pan");
                         }}
@@ -2588,6 +3002,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                         onClick={() => {
                           clearFreehandDraft();
                           clearBoxDraft();
+                          if (tool === "subdivide") clearSubdivideSelection();
                           setDrawWarn("");
                           setTool("measure");
                         }}
@@ -2614,6 +3029,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                           clearMeasure();
                           clearFreehandDraft();
                           clearBoxDraft();
+                          if (tool === "subdivide") clearSubdivideSelection();
                           setTool("freehand");
                         }}
                         className={cn(
@@ -2629,6 +3045,25 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                       >
                         <PenTool className="h-3.5 w-3.5" />
                         <span className="hidden sm:inline">Draw</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-map-tool="subdivide"
+                        onClick={() => {
+                          if (tool === "subdivide") {
+                            exitSubdivide();
+                            return;
+                          }
+                          enterSubdivide();
+                        }}
+                        className={cn(
+                          "story-map-tool",
+                          tool === "subdivide" && "story-map-tool-active",
+                        )}
+                        title="Subdivide — multi-select parcels"
+                      >
+                        <Combine className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Subdivide</span>
                       </button>
                       {onAccessTrafficToggle ? (
                         <button
@@ -2761,6 +3196,29 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                         <span className="sr-only">Clear</span>
                       </button>
                     </>
+                  ) : tool === "subdivide" ? (
+                    <button
+                      type="button"
+                      data-subdivide-tool-clear
+                      onClick={() => {
+                        if (subdivideParcels.length > 0) {
+                          clearSubdivideSelection();
+                        } else {
+                          exitSubdivide();
+                        }
+                      }}
+                      className="story-map-tool"
+                      title={
+                        subdivideParcels.length > 0
+                          ? "Clear selection (Esc)"
+                          : "Exit Subdivide (Esc)"
+                      }
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">
+                        {subdivideParcels.length > 0 ? "Clear" : "Exit"}
+                      </span>
+                    </button>
                   ) : tool !== "pan" ? (
                     <button
                       type="button"
@@ -2799,7 +3257,13 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
               <p
                 data-map-hint
                 data-map-hint-kind={
-                  drawWarn ? "warn" : tool !== "pan" ? "draw" : "idle"
+                  drawWarn
+                    ? "warn"
+                    : tool === "subdivide"
+                      ? "subdivide"
+                      : tool !== "pan"
+                        ? "draw"
+                        : "idle"
                 }
                 className={cn(
                   "pointer-events-none inline-flex max-w-[min(92%,28rem)] items-center gap-1.5 self-start rounded-lg px-2 py-1 font-mono text-[10px] font-bold uppercase",
@@ -2816,19 +3280,23 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                     ? measurePoints.length === 0
                       ? "Tap precise ends · undo/redo · X clears"
                       : "Tap next point · undo/redo · X clears"
-                    : tool === "rectangle"
-                      ? boxDraftActive
-                        ? "Move to size · click second corner · Esc cancel"
-                        : "Click two corners — adds a new market frame"
-                      : tool === "radius"
-                        ? `Click center — ${radiusMiles}-mile radius · Esc cancel`
-                        : tool === "freehand"
-                          ? freehandHint === "closeable"
-                            ? "Near start — release to seal frame"
-                            : freehandHint === "drawing"
-                              ? "Draw a loop · return to start to snap-seal"
-                              : "Hold and draw · loop back to start to seal"
-                          : "Pan · click frame to select · click parcel for record"}
+                    : tool === "subdivide"
+                      ? subdivideParcels.length === 0
+                        ? "Tap parcels to select · tap again to remove"
+                        : `${subdivideParcels.length} selected · tap to toggle · Esc clears`
+                      : tool === "rectangle"
+                        ? boxDraftActive
+                          ? "Move to size · click second corner · Esc cancel"
+                          : "Click two corners — adds a new market frame"
+                        : tool === "radius"
+                          ? `Click center — ${radiusMiles}-mile radius · Esc cancel`
+                          : tool === "freehand"
+                            ? freehandHint === "closeable"
+                              ? "Near start — release to seal frame"
+                              : freehandHint === "drawing"
+                                ? "Draw a loop · return to start to snap-seal"
+                                : "Hold and draw · loop back to start to seal"
+                            : "Pan · click frame to select · click parcel for record"}
               </p>
 
               <div
