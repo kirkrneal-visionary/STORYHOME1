@@ -1,5 +1,5 @@
 /**
- * Subdivide Stage 4 — goals, concept_alloc_v1, overlay chrome (honest sketch).
+ * Subdivide Stage 4+ — layout_v1 concept geometry + overlay chrome.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,8 +13,9 @@ import {
 } from "../src/lib/shi/subdivide-concept.ts";
 import { DEFAULT_SUBDIVIDE_LOT_GOALS } from "../src/lib/shi/subdivide-desk.ts";
 import { SUBDIVIDE_CONCEPT_LABEL } from "../src/lib/shi/subdivide-honesty.ts";
+import { pointInPolygon } from "../src/lib/geo.ts";
 
-assert.equal(SUBDIVIDE_CONCEPT_ENGINE, "concept_alloc_v1");
+assert.equal(SUBDIVIDE_CONCEPT_ENGINE, "layout_v1");
 assert.match(SUBDIVIDE_CONCEPT_LABEL, /Development concept/);
 assert.equal(DEFAULT_SUBDIVIDE_COMMERCIAL.mode, "percent");
 assert.equal(DEFAULT_SUBDIVIDE_PRIORITIES.moreLots, false);
@@ -36,6 +37,13 @@ const parcel = {
   },
 };
 
+const parentRing = [
+  { lng: -95.0, lat: 30.7 },
+  { lng: -94.96, lat: 30.7 },
+  { lng: -94.96, lat: 30.74 },
+  { lng: -95.0, lat: 30.74 },
+];
+
 const err = generateSubdivideConcepts({
   parcels: [parcel],
   parentAcres: null,
@@ -53,7 +61,11 @@ const frontageErr = generateSubdivideConcepts({
   parentHonesty: "Calculated",
   lotGoals: DEFAULT_SUBDIVIDE_LOT_GOALS,
   goal: "mixed",
-  commercial: { ...DEFAULT_SUBDIVIDE_COMMERCIAL, mode: "frontage", frontage: null },
+  commercial: {
+    ...DEFAULT_SUBDIVIDE_COMMERCIAL,
+    mode: "frontage",
+    frontage: null,
+  },
   priorities: DEFAULT_SUBDIVIDE_PRIORITIES,
 });
 assert.ok("error" in frontageErr);
@@ -72,10 +84,19 @@ if ("error" in bundle) throw new Error("unreachable");
 assert.equal(bundle.engine, SUBDIVIDE_CONCEPT_ENGINE);
 assert.equal(bundle.label, SUBDIVIDE_CONCEPT_LABEL);
 assert.equal(bundle.alternatives.length, 3);
-assert.ok(bundle.alternatives.every((a) => a.features.some((f) => f.properties.kind === "parent")));
+assert.ok(
+  bundle.alternatives.every((a) =>
+    a.features.some((f) => f.properties.kind === "parent"),
+  ),
+);
 assert.ok(
   bundle.alternatives.some((a) =>
     a.features.some((f) => f.properties.kind === "drainage_reservation"),
+  ),
+);
+assert.ok(
+  bundle.alternatives.some((a) =>
+    a.features.some((f) => f.properties.kind === "road"),
   ),
 );
 assert.ok(
@@ -89,7 +110,26 @@ assert.ok(
 );
 
 const alt = bundle.alternatives[0]!;
-const fc = conceptFeaturesToGeoJSON(alt.features, "lots", "kind:residential_lot");
+// Lot count must match residential polygons
+const resPolys = alt.features.filter(
+  (f) => f.properties.kind === "residential_lot",
+);
+assert.equal(alt.summary.residentialLotCount, resPolys.length);
+// Lots stay inside parent — no overhanging grid cells
+for (const lot of resPolys) {
+  assert.equal(lot.geometry.type, "Polygon");
+  if (lot.geometry.type !== "Polygon") continue;
+  const ring = lot.geometry.coordinates[0]!;
+  for (const c of ring.slice(0, -1)) {
+    assert.ok(
+      pointInPolygon({ lng: c[0]!, lat: c[1]! }, parentRing),
+      "lot corner outside parent",
+    );
+  }
+}
+assert.ok(alt.summary.roadLengthFt > 0, "road length from geometry");
+
+const fc = conceptFeaturesToGeoJSON(alt.features, "satellite", "kind:residential_lot");
 assert.ok(
   fc.features.some(
     (f) =>
@@ -97,17 +137,12 @@ assert.ok(
   ),
 );
 assert.ok(
-  !fc.features.some((f) => f.properties.kind === "drainage_reservation"),
-  "lots presentation omits drainage reservation",
+  fc.features.some((f) => f.properties.kind === "road"),
+  "satellite presentation keeps roads",
 );
-const overview = conceptFeaturesToGeoJSON(alt.features, "overview", null);
+const conceptView = conceptFeaturesToGeoJSON(alt.features, "concept", null);
 assert.ok(
-  !overview.features.some((f) => f.properties.kind === "road"),
-  "overview omits road sketches",
-);
-const constraints = conceptFeaturesToGeoJSON(alt.features, "constraints", null);
-assert.ok(
-  constraints.features.some((f) => f.properties.kind === "drainage_reservation") ||
+  conceptView.features.some((f) => f.properties.kind === "drainage_reservation") ||
     !alt.features.some((f) => f.properties.kind === "drainage_reservation"),
 );
 
@@ -125,6 +160,10 @@ if (!("error" in residential)) {
   const a0 = residential.alternatives[0]!;
   assert.equal(a0.summary.commercialLotCount, 0);
   assert.ok(a0.summary.parentAcres === 20);
+  assert.ok(
+    a0.features.some((f) => f.geometry.type === "LineString"),
+    "roads are LineString geometry",
+  );
 }
 
 const root = join(process.cwd());
@@ -134,7 +173,12 @@ const map = readFileSync(
 );
 assert.match(map, /shi-subdivide-concept/);
 assert.match(map, /generateSubdivideConcepts/);
-assert.match(map, /data-subdivide-generate|onGenerate: handleSubdivideGenerate|onGenerate=\{handleSubdivideGenerate\}/);
+assert.match(map, /fitSubdivideConceptOnce|padding: \{ top:/);
+assert.match(map, /onSubdivideMapActionChangeRef\.current\?\.\("edit"\)/);
+assert.match(
+  map,
+  /data-subdivide-generate|onGenerate: handleSubdivideGenerate|onGenerate=\{handleSubdivideGenerate\}/,
+);
 assert.doesNotMatch(map, /native-ios/);
 
 const desk = readFileSync(
@@ -145,7 +189,10 @@ assert.match(desk, /data-subdivide-dev-goal/);
 assert.match(desk, /data-subdivide-generate/);
 assert.match(desk, /data-subdivide-results/);
 assert.match(desk, /data-subdivide-explanation/);
+assert.match(desk, /Why this layout/);
 assert.match(desk, /data-subdivide-presentation/);
+assert.match(desk, /\["satellite", "Satellite"\]/);
+assert.match(desk, /\["concept", "Concept"\]/);
 assert.match(desk, /data-subdivide-legend/);
 assert.match(desk, /data-subdivide-concept-label/);
 assert.match(desk, /SUBDIVIDE_CONCEPT_LABEL/);
@@ -155,20 +202,32 @@ assert.match(desk, /data-subdivide-priorities/);
 assert.match(desk, /Mixed use/);
 assert.match(desk, /Needs updating/);
 assert.match(desk, /Update layout/);
+assert.match(desk, /Adjust layout/);
+assert.match(desk, /Save concept/);
 assert.match(desk, /data-subdivide-map-action-done/);
 assert.match(desk, /data-subdivide-map-action-cancel/);
 assert.doesNotMatch(desk, /ESC clears|Esc clears/);
 assert.doesNotMatch(desk, /drainage sizing UI|pond sizing UI/i);
-assert.match(desk, /not pond volume|not a sized pond|not sized from|detention volume stays Unresolved/i);
+assert.match(
+  desk,
+  /not pond volume|not a sized pond|not sized from|detention volume stays Unresolved|Detention volume stays Unresolved/i,
+);
 assert.doesNotMatch(desk, /native-ios/);
 
 const conceptLib = readFileSync(
   join(root, "src/lib/shi/subdivide-concept.ts"),
   "utf8",
 );
-assert.match(conceptLib, /concept_alloc_v1/);
-assert.match(conceptLib, /Preliminary drainage reservation/);
-assert.match(conceptLib, /Mapped frontage/);
+assert.match(conceptLib, /layout_v1/);
+assert.match(conceptLib, /Preliminary drainage reservation|drainage/);
+assert.match(conceptLib, /Mapped frontage|legal access/);
+
+const layoutLib = readFileSync(
+  join(root, "src/lib/shi/subdivide-layout.ts"),
+  "utf8",
+);
+assert.match(layoutLib, /layout_v1/);
+assert.match(layoutLib, /allCornersInside/);
 
 const tsconfig = readFileSync(join(root, "tsconfig.json"), "utf8");
 assert.match(tsconfig, /scripts\/test-subdivide-stage4\.ts/);

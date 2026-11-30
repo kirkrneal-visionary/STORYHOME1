@@ -87,6 +87,8 @@ export type ShiSubdivideDeskProps = {
   highlightId: string | null;
   onHighlightChange: (id: string | null) => void;
   onGenerate: () => void;
+  onSaveConcept?: () => void;
+  onLoadSavedConcept?: () => void;
   onClearConcept: () => void;
   flood: FloodFact | null;
   environment: EnvironmentDesk | null;
@@ -270,92 +272,53 @@ function ResultsBlock({
       </div>
       {row(
         "parent",
-        "Selected land",
+        "Selected acreage",
         `${formatConceptAcres(s.parentAcres)} ac`,
         s.parentHonesty,
       )}
       {row(
         "residential",
-        `Residential · ${s.residentialLotCount} lots`,
+        `Residential lots · ${s.residentialLotCount}`,
         `${formatConceptAcres(s.residentialAcres)} ac`,
         "Calculated",
       )}
-      {s.residentialLotCount > 0
+      {s.commercialLotCount > 0
         ? row(
-            "residential-range",
-            "Res min / avg / max",
-            `${formatConceptAcres(s.residentialMinAcres)} / ${formatConceptAcres(s.residentialAvgAcres)} / ${formatConceptAcres(s.residentialMaxAcres)}`,
+            "commercial",
+            `Commercial lots · ${s.commercialLotCount}`,
+            `${formatConceptAcres(s.commercialAcres)} ac`,
             "Calculated",
           )
         : null}
-      {row(
-        "commercial",
-        `Commercial · ${s.commercialLotCount} lots`,
-        `${formatConceptAcres(s.commercialAcres)} ac`,
-        "Calculated",
-      )}
-      {s.commercialFrontageFt != null
+      {s.roadLengthFt > 0
         ? row(
-            "frontage",
-            "Mapped frontage",
-            `${Math.round(s.commercialFrontageFt).toLocaleString()} ft`,
-            "Observed",
+            "roads",
+            "Road length",
+            `${Math.round(s.roadLengthFt).toLocaleString()} ft · ${formatConceptAcres(s.roadRowAcres)} ac ROW`,
+            "Assumption",
           )
         : null}
-      {row(
-        "roads",
-        "Proposed roads (ROW)",
-        `${Math.round(s.roadLengthFt).toLocaleString()} ft · ${formatConceptAcres(s.roadRowAcres)} ac`,
-        "Assumption",
-      )}
-      {row(
-        "green",
-        "Green space",
-        `${formatConceptAcres(s.greenAcres)} ac`,
-        "Assumption",
-      )}
-      {row(
-        "drainage",
-        "Drainage reservation",
-        `${formatConceptAcres(s.drainageReserveAcres)} ac`,
-        s.drainageHonesty,
-      )}
-      {s.runoffDepthIn != null
+      {s.greenAcres > 0
         ? row(
-            "runoff",
-            `Runoff depth (${s.hydroEngine ?? "NRCS CN"})`,
-            `${s.runoffDepthIn.toFixed(2)} in`,
-            "Calculated",
+            "green",
+            "Green space",
+            `${formatConceptAcres(s.greenAcres)} ac`,
+            "Assumption",
           )
         : null}
-      {s.terrainMeanSlopePct != null
+      {s.drainageReserveAcres > 0
         ? row(
-            "terrain",
-            "3DEP mean slope / relief",
-            `${s.terrainMeanSlopePct.toFixed(1)}% · ${s.terrainReliefFt != null ? `${Math.round(s.terrainReliefFt)} ft` : "—"}`,
-            "Calculated",
+            "drainage",
+            "Drainage reservation",
+            `${formatConceptAcres(s.drainageReserveAcres)} ac`,
+            s.drainageHonesty,
           )
         : null}
-      {s.mappedRoadFrontageFt != null
-        ? row(
-            "txdot",
-            "Mapped corridor frontage",
-            `${Math.round(s.mappedRoadFrontageFt).toLocaleString()} ft`,
-            "Observed",
-          )
-        : null}
-      {row(
-        "unallocated",
-        "Remaining / unallocated",
-        `${formatConceptAcres(s.unallocatedAcres)} ac`,
-        "Calculated",
-      )}
       <p
         data-subdivide-drainage-status
         className="px-1 text-[12px] leading-snug text-[var(--muted)]"
       >
-        {s.drainageStatus} Mapped frontage ≠ legal access. Pond volume never
-        from acreage×slope alone.
+        {s.drainageStatus}
       </p>
     </div>
   );
@@ -410,6 +373,8 @@ export function ShiSubdivideDesk({
   highlightId,
   onHighlightChange,
   onGenerate,
+  onSaveConcept,
+  onLoadSavedConcept,
   onClearConcept,
   flood,
   environment,
@@ -1171,9 +1136,8 @@ export function ShiSubdivideDesk({
                 <div className="flex flex-wrap gap-2">
                   {(
                     [
-                      ["overview", "Overview"],
-                      ["lots", "Lots"],
-                      ["constraints", "Constraints"],
+                      ["satellite", "Satellite"],
+                      ["concept", "Concept"],
                     ] as const
                   ).map(([id, label]) => (
                     <SelectChip
@@ -1186,6 +1150,10 @@ export function ShiSubdivideDesk({
                     </SelectChip>
                   ))}
                 </div>
+                <p className="text-[12px] leading-snug text-[var(--muted)]">
+                  Concept mutes the basemap so the layout reads as a plan.
+                  Satellite keeps imagery under the overlays.
+                </p>
               </div>
               <label
                 data-subdivide-opacity
@@ -1250,9 +1218,6 @@ export function ShiSubdivideDesk({
                   Clear
                 </button>
               </div>
-              <p className="font-mono text-[10px] text-[var(--muted)]">
-                Engine {SUBDIVIDE_CONCEPT_ENGINE}
-              </p>
 
               <div data-subdivide-alt-tabs className="flex flex-wrap gap-2">
                 {conceptBundle.alternatives.map((a) => (
@@ -1272,19 +1237,20 @@ export function ShiSubdivideDesk({
                 className="flex flex-wrap gap-3 rounded-lg bg-[color-mix(in_srgb,var(--paper)_6%,transparent)] px-3 py-2 text-[12px] text-[var(--paper)]"
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#3d7a5c]" /> R lots
+                  <span className="h-2.5 w-2.5 rounded-sm bg-[#2f6b4f]" /> R lots
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#b07a3a]" /> C lots
+                  <span className="h-2.5 w-2.5 rounded-sm bg-[#c4893c]" /> C lots
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#6b8f4e]" /> Green
+                  <span className="h-2.5 w-2.5 rounded-sm bg-[#5f9e4a]" /> Green
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#5a7a9a]" /> Drainage
+                  <span className="h-2.5 w-2.5 rounded-sm bg-[#4a7fa0]" /> Drainage
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#6b6b6b]" /> Roads
+                  <span className="h-2.5 w-2.5 rounded-sm bg-[#d9d4c8] ring-1 ring-[#5a554c]/60" />{" "}
+                  Roads
                 </span>
               </div>
 
@@ -1294,12 +1260,41 @@ export function ShiSubdivideDesk({
                 onHighlightChange={onHighlightChange}
               />
 
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-subdivide-edit-layout
+                  onClick={() => startMapAction("edit")}
+                  className="min-h-11 rounded-xl bg-[color-mix(in_srgb,var(--paper)_12%,transparent)] px-3 text-[14px] font-bold text-[var(--paper)]"
+                >
+                  Adjust layout
+                </button>
+                <button
+                  type="button"
+                  data-subdivide-save-concept
+                  onClick={() => onSaveConcept?.()}
+                  className="min-h-11 rounded-xl bg-gold px-3 text-[14px] font-bold text-navy"
+                >
+                  Save concept
+                </button>
+              </div>
+              {onLoadSavedConcept ? (
+                <button
+                  type="button"
+                  data-subdivide-load-concept
+                  onClick={() => onLoadSavedConcept()}
+                  className="min-h-10 w-full rounded-lg px-3 text-[13px] font-semibold text-gold"
+                >
+                  Reopen saved concept
+                </button>
+              ) : null}
+
               <div data-subdivide-explanation className="space-y-1.5">
                 <div className="font-mono text-[11px] font-bold uppercase tracking-wide text-gold">
-                  Explanation
+                  Why this layout
                 </div>
                 <ul className="space-y-1.5 text-[14px] leading-snug text-[color-mix(in_srgb,var(--paper)_88%,transparent)]">
-                  {activeAlt.explanation.map((line, i) => (
+                  {activeAlt.explanation.slice(0, 4).map((line, i) => (
                     <li
                       key={i}
                       className="rounded-lg bg-[color-mix(in_srgb,var(--paper)_6%,transparent)] px-3 py-2"
@@ -1312,26 +1307,37 @@ export function ShiSubdivideDesk({
 
               <details data-subdivide-gaps className="text-[14px]">
                 <summary className="cursor-pointer font-mono text-[11px] font-bold uppercase tracking-wide text-[var(--muted)]">
-                  Gaps & assumptions
+                  Details
                 </summary>
                 <ul className="mt-1.5 space-y-1 text-[var(--muted)]">
+                  <li className="font-mono text-[10px]">
+                    Engine {SUBDIVIDE_CONCEPT_ENGINE}
+                  </li>
                   {activeAlt.assumptions.map((line, i) => (
                     <li key={`a-${i}`}>Assumption — {line}</li>
                   ))}
                   {activeAlt.gaps.map((line, i) => (
                     <li key={`g-${i}`}>Gap — {line}</li>
                   ))}
+                  {activeAlt.summary.runoffDepthIn != null ? (
+                    <li>
+                      Calculated — NRCS runoff depth{" "}
+                      {activeAlt.summary.runoffDepthIn.toFixed(2)} in (
+                      {activeAlt.summary.hydroEngine ?? "CN"})
+                    </li>
+                  ) : null}
+                  {activeAlt.summary.terrainMeanSlopePct != null ? (
+                    <li>
+                      Calculated — 3DEP mean slope{" "}
+                      {activeAlt.summary.terrainMeanSlopePct.toFixed(1)}% ·
+                      relief{" "}
+                      {activeAlt.summary.terrainReliefFt != null
+                        ? `${Math.round(activeAlt.summary.terrainReliefFt)} ft`
+                        : "—"}
+                    </li>
+                  ) : null}
                 </ul>
               </details>
-
-              <button
-                type="button"
-                data-subdivide-edit-layout
-                onClick={() => startMapAction("edit")}
-                className="min-h-11 w-full rounded-xl bg-[color-mix(in_srgb,var(--paper)_12%,transparent)] px-4 text-[15px] font-bold text-[var(--paper)]"
-              >
-                Edit layout on map
-              </button>
             </div>
           ) : (
             <div className="space-y-3">
@@ -1371,10 +1377,9 @@ export function ShiSubdivideDesk({
         data-subdivide-stage5-note
         className="text-[12px] leading-snug text-[var(--muted)]"
       >
-        Development concept — estimated acreage. NRCS CN runoff depth when
-        soils+cover+Atlas 14 load; detention volume stays Unresolved. No
-        acreage×slope pond sizing, no invented footprints, no county approval
-        claims.
+        Development concept — estimated acreage. Illustrative layout only —
+        not a plat, survey, or county approval. Mapped frontage ≠ legal
+        access. Detention volume stays Unresolved.
       </p>
     </div>
   );

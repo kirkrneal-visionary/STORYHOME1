@@ -57,7 +57,13 @@ assert.match(map, /Clear in tools|Done \/ Cancel in sheet|Done in sheet/);
 // Stale results.
 assert.match(desk, /Needs updating/);
 assert.match(desk, /data-subdivide-update-layout/);
+assert.match(desk, /Adjust layout/);
+assert.match(desk, /Save concept/);
+assert.match(desk, /Why this layout/);
+assert.match(desk, /\["satellite", "Satellite"\]/);
+assert.match(desk, /\["concept", "Concept"\]/);
 assert.match(map, /subdivideConceptFingerprint|conceptStale/);
+assert.match(map, /fitSubdivideConceptOnce|saveSubdivideConceptDraft/);
 
 // Safe-area primary actions.
 assert.match(desk, /safe-area-inset-bottom/);
