@@ -1070,8 +1070,7 @@ export function ShiSubdivideDesk({
             </div>
           ) : null}
 
-          {goal === "residential" ||
-          (goal !== "residential" && commercial.mode !== "frontage") ? (
+          {goal === "residential" || commercial.mode !== "frontage" ? (
             <div data-subdivide-entrance-pick className="space-y-2">
               <div className="text-[15px] font-semibold text-[var(--paper)]">
                 Proposed entrance
