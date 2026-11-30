@@ -88,8 +88,7 @@ assert.match(map, /shiSubdivideSoils/);
 assert.match(map, /shiSubdivideAtlas14/);
 assert.match(map, /shiSubdivideNlcd/);
 assert.doesNotMatch(map, /native-ios/);
-// No fake Generate layouts / drainage sizing UI
-assert.doesNotMatch(map, /data-subdivide-generate/);
+// Stage 4 adds Generate — still no hydro pond sizing UI
 assert.doesNotMatch(map, /pond volume|drainage sizing UI/i);
 
 const desk = readFileSync(
@@ -107,11 +106,7 @@ assert.match(desk, /Target lot/);
 assert.match(desk, /data-subdivide-pin-flags/);
 assert.match(desk, /Flood acreage Unresolved/);
 assert.match(desk, /Wetland acreage Unresolved/);
-assert.match(desk, /data-subdivide-no-generate/);
 assert.match(desk, /SUBDIVIDE_SELECTION_LABEL/);
-// Concept label only if concept output — Stage 3 must not force it on selection desk
-assert.doesNotMatch(desk, /Development concept — estimated acreage/);
-assert.doesNotMatch(desk, /data-subdivide-generate/);
 assert.doesNotMatch(desk, /native-ios/);
 
 const client = readFileSync(join(root, "src/lib/shi/client.ts"), "utf8");
@@ -122,5 +117,6 @@ assert.match(client, /\/api\/shi\/subdivide\/topology/);
 const tsconfig = readFileSync(join(root, "tsconfig.json"), "utf8");
 assert.match(tsconfig, /scripts\/test-subdivide-stage3\.ts/);
 assert.match(tsconfig, /scripts\/test-subdivide-wiring\.ts/);
+assert.match(tsconfig, /scripts\/test-subdivide-stage4\.ts/);
 
 console.log("test-subdivide-stage3: ok");

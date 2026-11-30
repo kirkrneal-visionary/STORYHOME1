@@ -155,6 +155,7 @@
     "scripts/test-trec-lookup.ts",
     "scripts/test-upright-buildings.ts",
     "scripts/test-subdivide-wiring.ts",
-    "scripts/test-subdivide-stage3.ts"
+    "scripts/test-subdivide-stage3.ts",
+    "scripts/test-subdivide-stage4.ts"
   ]
 }
