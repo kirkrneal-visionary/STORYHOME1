@@ -93,12 +93,11 @@ enum ResearchMapTool: String, CaseIterable, Identifiable {
 struct ResearchWorkspaceView: View {
   @Environment(AuthSessionStore.self) private var auth
   @Environment(AppNavigation.self) private var nav
-  let openDrawer: () -> Void
   var onOpenMarketStudy: () -> Void
   var onOpenProspect: () -> Void
   var externalCameraFocus: ResearchMapView.CameraFocus?
   var externalCameraNonce: Int
-  /// Extra top inset so Back/search clear floating Archie module tiles.
+  /// Extra top inset when a parent chrome strip sits above Back/search.
   var topChromeClearance: CGFloat = 0
 
   @State private var selected: ResearchMapView.ParcelPick?
@@ -152,6 +151,10 @@ struct ResearchWorkspaceView: View {
   @State private var propertySearchHits: [PropertySearchHitDTO] = []
   @State private var propertySearchDidRun = false
   @State private var workspaceMenuOpen = false
+  /// Web Research county lock (`AVAILABLE_COUNTIES` / `source`).
+  @State private var countySource: String = LaunchCounty.polk.rawValue
+  /// Back → tap-only 7-county picker (no keyboard).
+  @State private var countyPickerOpen = false
 
   private let api = StoryHomeAPIClient()
 
@@ -182,8 +185,9 @@ struct ResearchWorkspaceView: View {
         : 0
       // Map fills the room; chrome pads into safe areas so MAP|TOOLS|DESK stays readable.
       let topPad = geo.safeAreaInsets.top + topChromeClearance + 6
-      let bottomPad = max(geo.safeAreaInsets.bottom, 8)
-        + (sheetPresented ? deskH + 10 : 12)
+      // Always clear the home indicator — never let a solid footer eat the dock.
+      let bottomPad = max(geo.safeAreaInsets.bottom, 12)
+        + (sheetPresented ? deskH + 10 : 10)
       ZStack(alignment: .bottom) {
         ResearchMapView(
           onParcelPicked: { pick in
@@ -191,6 +195,7 @@ struct ResearchWorkspaceView: View {
             destination = .property
             propertyDetail = nil
             chromePanel = nil
+            countyPickerOpen = false
             sheetPresented = true
             // Web sheetSnapAfterSelect(sheet): collapsed → peek; else keep map.
             if sheetSnap == .collapsed { sheetSnap = .peek }
@@ -205,7 +210,7 @@ struct ResearchWorkspaceView: View {
           viewHeight: viewHeight,
           locateRequestID: locateRequestID,
           styleReloadID: styleReloadID,
-          mapInteractionsEnabled: nav.drawerProgress < 0.05,
+          mapInteractionsEnabled: nav.drawerProgress < 0.05 && !countyPickerOpen,
           activeTool: selectedTool,
           measurePoints: measurePoints,
           drawPolygon: drawPolygon,
@@ -233,11 +238,14 @@ struct ResearchWorkspaceView: View {
           }
         )
         .frame(width: geo.size.width, height: geo.size.height)
-        .allowsHitTesting(nav.drawerProgress < 0.05)
+        .allowsHitTesting(nav.drawerProgress < 0.05 && !countyPickerOpen)
         // Content-sized overlays (not a full-screen VStack) — map keeps pan/draw hits.
         .overlay(alignment: .top) {
           VStack(alignment: .leading, spacing: 6) {
             workspaceBar
+            if countyPickerOpen {
+              countyPickerPanel
+            }
             if propertySearchOpen {
               propertySearchField
               propertySearchResults
@@ -265,6 +273,7 @@ struct ResearchWorkspaceView: View {
       .frame(width: geo.size.width, height: geo.size.height)
       .animation(.easeOut(duration: 0.28), value: sheetSnap)
       .animation(.easeOut(duration: 0.28), value: sheetPresented)
+      .animation(.easeOut(duration: 0.22), value: countyPickerOpen)
     }
     // Edge-to-edge map under status bar + home indicator; chrome uses inset pads above.
     .ignoresSafeArea()
@@ -275,6 +284,7 @@ struct ResearchWorkspaceView: View {
       // Keep selection context; tuck desk so the map is visible.
       sheetSnap = .collapsed
       chromePanel = nil
+      countyPickerOpen = false
       status = "Opened on map."
     }
     .onChange(of: nav.researchChromeEpoch) { _, epoch in
@@ -283,12 +293,14 @@ struct ResearchWorkspaceView: View {
       sheetPresented = false
       chromePanel = nil
       propertySearchOpen = false
+      countyPickerOpen = false
     }
     .onChange(of: nav.drawerProgress) { _, progress in
       // Drawer must be tappable — desk overlay otherwise covers Home.
       if progress > 0.05 {
         sheetPresented = false
         chromePanel = nil
+        countyPickerOpen = false
       }
     }
     .onChange(of: sheetSnap) { _, snap in
@@ -319,9 +331,10 @@ struct ResearchWorkspaceView: View {
   }
 
   /// Web `ShiWorkspaceBar`: ‹ Back · Search property or area · ⋯ (phone denser bar).
+  /// Back opens the launch-7 county list (tap only) — not the account drawer.
   private var workspaceBar: some View {
     HStack(spacing: 6) {
-      Button(action: backFromResearch) {
+      Button(action: openCountyPicker) {
         Text("‹ BACK")
           .font(StoryHomeType.monoSection)
           .tracking(1.0)
@@ -332,9 +345,10 @@ struct ResearchWorkspaceView: View {
           .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("Back")
+      .accessibilityLabel("Back · pick county")
 
       Button {
+        countyPickerOpen = false
         propertySearchOpen.toggle()
       } label: {
         HStack(spacing: 6) {
@@ -361,8 +375,10 @@ struct ResearchWorkspaceView: View {
         .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
       }
       .buttonStyle(.plain)
+      .accessibilityLabel("Search property or area")
 
       Button {
+        countyPickerOpen = false
         workspaceMenuOpen = true
       } label: {
         Image(systemName: "ellipsis")
@@ -374,6 +390,63 @@ struct ResearchWorkspaceView: View {
       }
       .buttonStyle(.plain)
       .accessibilityLabel("Workspace menu")
+    }
+  }
+
+  /// Pre-selected launch-7 list — same counties as web Research `<select>` / `AVAILABLE_COUNTIES`.
+  /// Buttons only; never a TextField / keyboard.
+  private var countyPickerPanel: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack {
+        Text("County")
+          .font(StoryHomeType.monoSection)
+          .tracking(1.0)
+          .foregroundStyle(StoryHomeColors.gold)
+        Spacer(minLength: 0)
+        Button("Close") {
+          countyPickerOpen = false
+        }
+        .font(StoryHomeType.control)
+        .fontWeight(.semibold)
+        .foregroundStyle(StoryHomeColors.gold)
+        .buttonStyle(.plain)
+      }
+      .padding(.horizontal, 12)
+      .padding(.top, 10)
+      .padding(.bottom, 6)
+
+      ForEach(LaunchCounty.allCases) { county in
+        let active = county.rawValue == countySource
+        Button {
+          selectCounty(county)
+        } label: {
+          HStack {
+            Text(county.displayName)
+              .font(StoryHomeType.ui)
+              .fontWeight(active ? .semibold : .regular)
+              .foregroundStyle(active ? StoryHomeColors.gold : StoryHomeColors.paper)
+            Spacer(minLength: 0)
+            if active {
+              Image(systemName: "checkmark")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(StoryHomeColors.gold)
+            }
+          }
+          .padding(.horizontal, 12)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .frame(minHeight: 44)
+          .contentShape(Rectangle())
+          .background(active ? StoryHomeColors.gold.opacity(0.12) : Color.clear)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+      }
+    }
+    .background(StoryHomeColors.env1.opacity(0.94))
+    .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous))
+    .overlay {
+      RoundedRectangle(cornerRadius: StoryHomeRadius.md, style: .continuous)
+        .stroke(StoryHomeColors.gold.opacity(0.35), lineWidth: 1)
     }
   }
 
@@ -956,7 +1029,8 @@ struct ResearchWorkspaceView: View {
     }
     .frame(maxWidth: .infinity)
     .frame(height: height, alignment: .top)
-    .background(StoryHomeColors.env1.opacity(0.96))
+    // Desk floats over map — translucent glass, not a solid black footer slab.
+    .background(StoryHomeColors.env1.opacity(0.88))
     .clipShape(
       UnevenRoundedRectangle(
         topLeadingRadius: StoryHomeRadius.sheet,
@@ -1549,14 +1623,20 @@ struct ResearchWorkspaceView: View {
     return parts.isEmpty ? "Property" : parts.joined(separator: " · ")
   }
 
-  private func backFromResearch() {
-    // Dismiss desk first so drawer Home is tappable (system sheet otherwise covers it).
+  private func openCountyPicker() {
+    // Collapse desk + tools so the county list sits on map like web Research county control.
     sheetPresented = false
     chromePanel = nil
     propertySearchOpen = false
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-      openDrawer()
-    }
+    countyPickerOpen.toggle()
+  }
+
+  private func selectCounty(_ county: LaunchCounty) {
+    countySource = county.rawValue
+    countyPickerOpen = false
+    let center = county.mapCenter
+    cameraFocus = .init(latitude: center.lat, longitude: center.lng, zoom: county.mapZoom)
+    status = "\(county.displayName) · tap a parcel or search."
   }
 
   private func runPropertySearch() async {
@@ -1577,7 +1657,11 @@ struct ResearchWorkspaceView: View {
     propertySearchDidRun = false
     defer { propertySearchBusy = false }
     do {
-      let payload = try await api.searchProperties(accessToken: token, query: q)
+      let payload = try await api.searchProperties(
+        accessToken: token,
+        query: q,
+        source: countySource
+      )
       propertySearchHits = payload.results
       propertySearchDidRun = true
       if let err = payload.error, !err.isEmpty {
@@ -1625,6 +1709,10 @@ struct ResearchWorkspaceView: View {
         nearLng: pick.longitude
       )
       property = payload.property
+      if let src = payload.property?.source, LaunchCounty(rawValue: src) != nil {
+        // Stay locked to the parcel's launch county (web countyLockRef).
+        countySource = src
+      }
       if payload.property == nil {
         status = payload.error ?? "No property record for this parcel."
       }
@@ -1724,10 +1812,10 @@ struct ResearchWorkspaceView: View {
     status = nil
     defer { busy = false }
     do {
-      let countySource = property?.source ?? "polk_cad"
+      let studyCounty = property?.source ?? countySource
       let folders = try await api.listStudyFolders(
         accessToken: token,
-        countySource: countySource
+        countySource: studyCounty
       )
       let folder: StudyFolderDTO
       if let existing = folders.folders.first {
@@ -1736,7 +1824,7 @@ struct ResearchWorkspaceView: View {
         let created = try await api.createStudyFolder(
           accessToken: token,
           name: "iPhone Market Studies",
-          countySource: countySource
+          countySource: studyCounty
         )
         folder = created.folder
       }

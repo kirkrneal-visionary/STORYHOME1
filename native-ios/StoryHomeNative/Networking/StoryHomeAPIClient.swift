@@ -361,13 +361,18 @@ actor StoryHomeAPIClient {
   func searchProperties(
     accessToken: String,
     query: String,
+    source: String? = nil,
     limit: Int = 20
   ) async throws -> PropertySearchPayload {
-    try await getFlexible(
-      queryURL("api/shi/search", [
-        .init(name: "q", value: query),
-        .init(name: "limit", value: String(limit)),
-      ]),
+    var items = [
+      URLQueryItem(name: "q", value: query),
+      URLQueryItem(name: "limit", value: String(limit)),
+    ]
+    if let source, !source.isEmpty {
+      items.append(URLQueryItem(name: "source", value: source))
+    }
+    return try await getFlexible(
+      queryURL("api/shi/search", items),
       accessToken: accessToken
     )
   }
@@ -1009,7 +1014,7 @@ struct ObservationReadinessDTO: Decodable {
   }
 }
 
-/// Launch-7 CAD counties — same set as web `AVAILABLE_COUNTIES` (Market Study filter).
+/// Launch-7 CAD counties — same set as web `AVAILABLE_COUNTIES` / `CORRIDOR_COUNTIES`.
 enum LaunchCounty: String, CaseIterable, Identifiable {
   case polk = "polk_cad"
   case angelina = "angelina_cad"
@@ -1021,6 +1026,7 @@ enum LaunchCounty: String, CaseIterable, Identifiable {
 
   var id: String { rawValue }
 
+  /// Short label (chips / filters).
   var name: String {
     switch self {
     case .polk: return "Polk"
@@ -1032,6 +1038,44 @@ enum LaunchCounty: String, CaseIterable, Identifiable {
     case .walker: return "Walker"
     }
   }
+
+  /// Web Research county `<option>` text (`AVAILABLE_COUNTIES.name`).
+  var displayName: String {
+    "\(name) County"
+  }
+
+  var fips: String {
+    switch self {
+    case .polk: return "48373"
+    case .angelina: return "48005"
+    case .trinity: return "48455"
+    case .tyler: return "48457"
+    case .sanJacinto: return "48407"
+    case .liberty: return "48291"
+    case .walker: return "48471"
+    }
+  }
+
+  /// Approximate WGS84 bbox from web `CORRIDOR_COUNTIES` — for Back → county fly-to.
+  var bbox: (west: Double, south: Double, east: Double, north: Double) {
+    switch self {
+    case .polk: return (-95.2, 30.49, -94.54, 31.15)
+    case .angelina: return (-95.01, 31.03, -94.13, 31.53)
+    case .trinity: return (-95.43, 30.82, -94.84, 31.39)
+    case .tyler: return (-94.66, 30.53, -94.05, 31.06)
+    case .sanJacinto: return (-95.36, 30.32, -94.83, 30.91)
+    case .liberty: return (-95.17, 29.89, -94.44, 30.49)
+    case .walker: return (-95.86, 30.5, -95.33, 31.06)
+    }
+  }
+
+  var mapCenter: (lat: Double, lng: Double) {
+    let b = bbox
+    return ((b.south + b.north) / 2, (b.west + b.east) / 2)
+  }
+
+  /// County-fit zoom — keeps the whole county readable on phone.
+  var mapZoom: Double { 9.4 }
 }
 
 struct CadParcelSearchPayload: Decodable {

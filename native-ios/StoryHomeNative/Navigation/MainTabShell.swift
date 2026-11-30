@@ -126,7 +126,16 @@ struct MainTabShell: View {
         case .pro:
           ProWorkspaceView(openDrawer: { openDrawer() })
         case .archie:
-          ArchieJourneyView(openDrawer: { openDrawer() })
+          // Live Research map must reach screen edges (no env0 footer band).
+          // Market Study / Prospect keep the normal safe-area shell.
+          Group {
+            if nav.archieModule == .research {
+              ArchieJourneyView(openDrawer: { openDrawer() })
+                .ignoresSafeArea()
+            } else {
+              ArchieJourneyView(openDrawer: { openDrawer() })
+            }
+          }
         case .profile:
           ProfileView(openDrawer: { openDrawer() })
         }

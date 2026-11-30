@@ -17,7 +17,8 @@ enum ArchieModule: String, CaseIterable, Identifiable {
 }
 
 /// Research · Market Study · Prospect — matches web `ArchieModuleTiles`.
-/// Stays visible on Prospects and Market Study (and Research).
+/// Web hides these while Research is live; native shows them only on
+/// Market Study / Prospect pages (never over the map chrome).
 struct ArchieModuleTiles: View {
   @Binding var active: ArchieModule
 

@@ -16,9 +16,9 @@ Web-parity slice on top of Research:
 8. **Home** — “Find your next place in East Texas.”, Buy/Rent search, County Stories covers (publish stays off), city shortcuts, live listings
 9. **Search / Marketplace** — real `listings` rows (RLS public). **Pro** tab — My Listings for this login + Archie shortcuts
 10. **Profile** — `profiles.full_name` / phone / website / bio read+save; My Home (`homes`) and Suites (`/api/suites`)
-11. Archie tiles **Research · Market Study · Prospect** against the **real** backend (Save as Market Study; no Farms/Vault re-split)
+11. Archie tiles **Research · Market Study · Prospect** against the **real** backend (Save as Market Study; no Farms/Vault re-split). Tiles stay off the live Research map (web parity); Market Study / Prospect keep them. Research **‹ Back** opens the launch-7 county tap list (no keyboard).
 12. Research sheet: Property | Area | Saved | Ask; Map / Tools (Hand · Measure · Draw) / Locate; Ownership / Values / Roads & traffic / Analysis / Sources from `/api/shi/*`
-13. MapLibre Map / Imagery / Hybrid + 3D pitch + DEM source (`/api/map/lidar/dem`)
+13. MapLibre Map / Imagery / Hybrid + 3D pitch + DEM source (`/api/map/lidar/dem`); imagery source maxzoom 20 + dark void + tile prefetch
 
 Not a `WKWebView` wrapper of the website.
 
