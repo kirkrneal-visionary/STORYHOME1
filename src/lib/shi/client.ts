@@ -858,3 +858,70 @@ export async function shiResearchCompareSites(opts: {
     body: JSON.stringify(opts),
   });
 }
+
+/* --------------------- Subdivide Stage 3 (selection / sources) --------------------- */
+
+export async function shiSubdivideTopology(opts: {
+  parcels: import("@/lib/shi/subdivide-topology").SubdivideParcelInput[];
+}): Promise<{
+  topology: import("@/lib/shi/subdivide-topology").SubdivideTopologyResult;
+}> {
+  return shiFetch("/api/shi/subdivide/topology", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ parcels: opts.parcels }),
+  });
+}
+
+export async function shiSubdivideSoils(opts: {
+  countyFips: string;
+  lat: number;
+  lng: number;
+}) {
+  const params = new URLSearchParams();
+  params.set("countyFips", opts.countyFips);
+  params.set("lat", String(opts.lat));
+  params.set("lng", String(opts.lng));
+  return shiFetch<{
+    soils: Awaited<
+      ReturnType<typeof import("@/lib/shi/subdivide-ssurgo").fetchSsurgoAtPoint>
+    >;
+    county: { fips: string; name: string };
+  }>(`/api/shi/subdivide/soils?${params.toString()}`);
+}
+
+export async function shiSubdivideAtlas14(opts: {
+  countyFips: string;
+  lat: number;
+  lng: number;
+}) {
+  const params = new URLSearchParams();
+  params.set("countyFips", opts.countyFips);
+  params.set("lat", String(opts.lat));
+  params.set("lng", String(opts.lng));
+  return shiFetch<{
+    atlas14: Awaited<
+      ReturnType<
+        typeof import("@/lib/shi/subdivide-atlas14").fetchAtlas14AtPoint
+      >
+    >;
+    county: { fips: string; name: string };
+  }>(`/api/shi/subdivide/atlas14?${params.toString()}`);
+}
+
+export async function shiSubdivideNlcd(opts: {
+  countyFips: string;
+  lat: number;
+  lng: number;
+}) {
+  const params = new URLSearchParams();
+  params.set("countyFips", opts.countyFips);
+  params.set("lat", String(opts.lat));
+  params.set("lng", String(opts.lng));
+  return shiFetch<{
+    nlcd: Awaited<
+      ReturnType<typeof import("@/lib/shi/subdivide-nlcd").fetchNlcdAtPoint>
+    >;
+    county: { fips: string; name: string };
+  }>(`/api/shi/subdivide/nlcd?${params.toString()}`);
+}

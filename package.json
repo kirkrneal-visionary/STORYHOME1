@@ -171,6 +171,8 @@
     "test:parcel-position": "node scripts/test-parcel-position-compare.mjs",
     "test:research-modes": "node scripts/test-research-modes.mjs",
     "test:multifamily": "node scripts/test-multifamily.mjs",
+    "test:subdivide-wiring": "node --import ./scripts/story-ts-alias.mjs --experimental-strip-types scripts/test-subdivide-wiring.ts",
+    "test:subdivide-stage3": "node --import ./scripts/story-ts-alias.mjs --experimental-strip-types scripts/test-subdivide-stage3.ts",
     "test:research-workspace": "node scripts/test-research-workspace.mjs",
     "test:research-map-engine": "node --experimental-strip-types scripts/test-research-map-engine.ts",
     "test:upright-buildings": "node --import ./scripts/story-ts-alias.mjs --experimental-strip-types scripts/test-upright-buildings.ts",
