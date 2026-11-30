@@ -118,4 +118,9 @@ const client = readFileSync(join(root, "src/lib/shi/client.ts"), "utf8");
 assert.match(client, /shiSubdivideTopology/);
 assert.match(client, /\/api\/shi\/subdivide\/topology/);
 
+// Next production typecheck includes scripts/**/*.ts unless excluded (TS5097 on .ts imports).
+const tsconfig = readFileSync(join(root, "tsconfig.json"), "utf8");
+assert.match(tsconfig, /scripts\/test-subdivide-stage3\.ts/);
+assert.match(tsconfig, /scripts\/test-subdivide-wiring\.ts/);
+
 console.log("test-subdivide-stage3: ok");
