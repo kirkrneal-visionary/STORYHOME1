@@ -22,6 +22,22 @@ import {
   type ShiMapSelect,
 } from "@/components/broker/intelligence/ShiResearchMap";
 import {
+  ShiSubdivideDesk,
+  type ShiSubdivideDeskProps,
+  type SubdivideMapAction,
+  type SubdivideSheetSection,
+} from "@/components/broker/intelligence/ShiSubdivideDesk";
+import { formatSubdivideAcres } from "@/lib/shi/subdivide-desk";
+
+const SUBDIVIDE_MAP_ACTION_HEADER: Record<
+  Exclude<SubdivideMapAction, null>,
+  string
+> = {
+  select: "Select parcels on map",
+  frontage: "Choose frontage on map",
+  edit: "Edit layout on map",
+};
+import {
   askScopeLabel,
   defaultResearchDestination,
   mapChromeHiddenForSnap,
@@ -260,6 +276,15 @@ export function PropertyIntelligenceView({
     }
     return snap;
   });
+  /** Subdivide desk hosted in this Research sheet (replaces Property while active). */
+  const [subdivideDesk, setSubdivideDesk] =
+    useState<ShiSubdivideDeskProps | null>(null);
+  const [subdivideSection, setSubdivideSection] =
+    useState<SubdivideSheetSection>("land");
+  const [subdivideMapAction, setSubdivideMapAction] =
+    useState<SubdivideMapAction>(null);
+  const subdivideWasActiveRef = useRef(false);
+  const sheetSnapBeforeSubdivideRef = useRef<WorkspaceSheetSnap | null>(null);
   const [expandedMap, setExpandedMap] = useState(
     () => readWorkspaceSnapshot()?.expandedMap !== false,
   );
@@ -1604,6 +1629,37 @@ export function PropertyIntelligenceView({
     layout === "sheet" &&
     (sheetSnap === "peek" || sheetSnap === "collapsed");
 
+  const subdivideActive = subdivideDesk != null;
+
+  useEffect(() => {
+    if (subdivideActive && !subdivideWasActiveRef.current) {
+      sheetSnapBeforeSubdivideRef.current = sheetSnap;
+      setSheetSnap((s) => (s === "collapsed" || s === "full" ? "peek" : s));
+      setDestination("property");
+      setParcelSection(null);
+    }
+    if (!subdivideActive && subdivideWasActiveRef.current) {
+      const prior = sheetSnapBeforeSubdivideRef.current;
+      if (prior) setSheetSnap(prior);
+      sheetSnapBeforeSubdivideRef.current = null;
+      setSubdivideSection("land");
+      setSubdivideMapAction(null);
+    }
+    subdivideWasActiveRef.current = subdivideActive;
+    // sheetSnap intentionally read once on enter only
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subdivideActive]);
+
+  useEffect(() => {
+    if (!subdivideActive) return;
+    if (subdivideMapAction) {
+      // Peek (not collapsed): map stays primary, Done/Cancel stay usable.
+      setSheetSnap("peek");
+      return;
+    }
+    setSheetSnap((s) => (s === "collapsed" ? "peek" : s));
+  }, [subdivideActive, subdivideMapAction]);
+
   const askScope =
     askScopeLocked ??
     askScopeLabel({
@@ -1730,37 +1786,41 @@ export function PropertyIntelligenceView({
     <div className="min-w-0 space-y-2">
       <div className="min-w-0">
         <p className="truncate font-serif text-base font-bold text-ink">
-          {destination === "property"
-            ? selected
+          {subdivideActive
+            ? "Subdivide"
+            : destination === "property"
               ? "Property"
-              : "Property"
-            : destination === "area"
-              ? activeFrame?.boundary
-                ? "Market Frame"
-                : "Area"
-              : destination === "saved"
-                ? "Saved"
-                : "Ask Archie"}
+              : destination === "area"
+                ? activeFrame?.boundary
+                  ? "Market Frame"
+                  : "Area"
+                : destination === "saved"
+                  ? "Saved"
+                  : "Ask Archie"}
         </p>
-        <p className="truncate text-[11px] text-[var(--muted)]">
-          {destination === "property"
-            ? selected
-              ? selected.situsAddress ||
-                selected.legalDescription ||
-                `CAD #${selected.propId}`
-              : WORKSPACE_COPY.idleTitle
-            : destination === "area"
-              ? activeFrame?.name ||
-                countyName ||
-                "County or Market Frame"
-              : destination === "saved"
-                ? "Frames, Farms, and studies"
-                : askScope === "property"
-                  ? "Scope: selected property"
-                  : "Scope: area"}
+        <p className="truncate text-[15px] text-[color-mix(in_srgb,var(--paper)_82%,transparent)]">
+          {subdivideActive && subdivideDesk
+            ? subdivideMapAction
+              ? SUBDIVIDE_MAP_ACTION_HEADER[subdivideMapAction]
+              : `${subdivideDesk.parcels.length} parcel${subdivideDesk.parcels.length === 1 ? "" : "s"} · ${formatSubdivideAcres(subdivideDesk.topology?.combinedCalculatedAcres ?? null)} ac`
+            : destination === "property"
+              ? selected
+                ? selected.situsAddress ||
+                  selected.legalDescription ||
+                  `CAD #${selected.propId}`
+                : WORKSPACE_COPY.idleTitle
+              : destination === "area"
+                ? activeFrame?.name ||
+                  countyName ||
+                  "County or Market Frame"
+                : destination === "saved"
+                  ? "Frames, Farms, and studies"
+                  : askScope === "property"
+                    ? "Scope: selected property"
+                    : "Scope: area"}
         </p>
       </div>
-      {sheetCompact ? null : (
+      {sheetCompact || subdivideActive ? null : (
         <ShiResearchDestinationNav
           active={destination}
           onChange={(id) => {
@@ -1877,6 +1937,11 @@ export function PropertyIntelligenceView({
           chromeHidden={
             layout === "sheet" && mapChromeHiddenForSnap(sheetSnap)
           }
+          onSubdivideDeskChange={setSubdivideDesk}
+          subdivideSection={subdivideSection}
+          onSubdivideSectionChange={setSubdivideSection}
+          subdivideMapAction={subdivideMapAction}
+          onSubdivideMapActionChange={setSubdivideMapAction}
           className="absolute inset-0 h-full w-full min-h-0"
         />
 
@@ -1916,7 +1981,24 @@ export function PropertyIntelligenceView({
         header={researchHeader}
       >
           {searchOpen ? researchSearch : null}
-          {sheetCompact ? (
+          {subdivideActive && subdivideDesk ? (
+            layout === "sheet" &&
+            sheetSnap === "collapsed" &&
+            !subdivideMapAction ? (
+              <ShiSubdivideDesk {...subdivideDesk} compact />
+            ) : (
+              <div data-sheet-detail data-research-subdivide-panel className="space-y-3">
+                <ShiSubdivideDesk
+                  {...subdivideDesk}
+                  compact={false}
+                  section={subdivideSection}
+                  onSectionChange={setSubdivideSection}
+                  mapAction={subdivideMapAction}
+                  onMapActionChange={setSubdivideMapAction}
+                />
+              </div>
+            )
+          ) : sheetCompact ? (
             <div data-sheet-compact-preview className="space-y-1">
               {destination === "property" && selected ? (
                 <>

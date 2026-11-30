@@ -76,5 +76,7 @@ assert.match(view, /sheetSnapAfterDraw/);
 assert.match(view, /ShiResearchDestinationNav/);
 assert.match(view, /data-research-destination-panel/);
 assert.match(view, /chromeHidden/);
+assert.match(view, /data-research-subdivide-panel/);
+assert.match(view, /onSubdivideDeskChange/);
 
 console.log("research-phone-chrome: ok");

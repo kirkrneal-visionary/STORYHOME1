@@ -25,7 +25,9 @@ import {
   X,
 } from "lucide-react";
 import {
-  ShiSubdivideDesk,
+  type ShiSubdivideDeskProps,
+  type SubdivideMapAction,
+  type SubdivideSheetSection,
   type SubdivideSiteContext,
 } from "@/components/broker/intelligence/ShiSubdivideDesk";
 import {
@@ -360,6 +362,16 @@ type ShiResearchMapProps = {
   researchMode?: ResearchModeId;
   /** Hide Map/Tools/Locate when the research sheet is fully expanded. */
   chromeHidden?: boolean;
+  /**
+   * Subdivide desk lives in the Research bottom sheet (not a floating map form).
+   * Parent renders ShiSubdivideDesk when this is non-null.
+   */
+  onSubdivideDeskChange?: (desk: ShiSubdivideDeskProps | null) => void;
+  /** Sheet section + map-action chrome owned by the parent sheet host. */
+  subdivideSection?: SubdivideSheetSection;
+  onSubdivideSectionChange?: (section: SubdivideSheetSection) => void;
+  subdivideMapAction?: SubdivideMapAction;
+  onSubdivideMapActionChange?: (action: SubdivideMapAction) => void;
 };
 
 function circleRing(center: LatLng, radiusMiles: number, steps = 64): number[][] {
@@ -444,6 +456,11 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       accessTrafficLoading = false,
       researchMode = "general",
       chromeHidden = false,
+      onSubdivideDeskChange,
+      subdivideSection = "land",
+      onSubdivideSectionChange,
+      subdivideMapAction = null,
+      onSubdivideMapActionChange,
     },
     ref,
   ) {
@@ -537,6 +554,14 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
     const [subdivideConceptError, setSubdivideConceptError] = useState<
       string | null
     >(null);
+    const [subdivideConceptFingerprint, setSubdivideConceptFingerprint] =
+      useState<string | null>(null);
+    const onSubdivideDeskChangeRef = useRef(onSubdivideDeskChange);
+    onSubdivideDeskChangeRef.current = onSubdivideDeskChange;
+    const onSubdivideSectionChangeRef = useRef(onSubdivideSectionChange);
+    onSubdivideSectionChangeRef.current = onSubdivideSectionChange;
+    const onSubdivideMapActionChangeRef = useRef(onSubdivideMapActionChange);
+    onSubdivideMapActionChangeRef.current = onSubdivideMapActionChange;
     const [subdivideActiveAltId, setSubdivideActiveAltId] = useState<
       string | null
     >(null);
@@ -2596,6 +2621,22 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       fsrc?.setData(EMPTY_FC);
     }
 
+    function subdivideConceptInputFingerprint() {
+      return JSON.stringify({
+        parcels: subdivideParcels.map((p) => p.key).sort(),
+        lotGoals: subdivideLotGoals,
+        goal: subdivideGoal,
+        commercial: {
+          mode: subdivideCommercial.mode,
+          acres: subdivideCommercial.acres,
+          percent: subdivideCommercial.percent,
+          frontage: subdivideCommercial.frontage,
+        },
+        priorities: subdividePriorities,
+        parentAcres: subdivideTopology?.combinedCalculatedAcres ?? null,
+      });
+    }
+
     function clearSubdivideSelection() {
       setSubdivideParcels([]);
       setSubdivideTopology(null);
@@ -2607,10 +2648,12 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       setSubdividePin(null);
       setSubdivideConcept(null);
       setSubdivideConceptError(null);
+      setSubdivideConceptFingerprint(null);
       setSubdivideActiveAltId(null);
       setSubdivideHighlightId(null);
       setSubdivideFrontagePick(false);
       setSubdivideFrontageDraft(null);
+      onSubdivideMapActionChangeRef.current?.(null);
       clearSubdivideConceptOverlay();
     }
 
@@ -2622,6 +2665,8 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       setSubdividePriorities(DEFAULT_SUBDIVIDE_PRIORITIES);
       setSubdividePresentation("overview");
       setSubdivideOverlayOpacity(0.55);
+      onSubdivideSectionChangeRef.current?.("land");
+      onSubdivideMapActionChangeRef.current?.(null);
       setTool("pan");
       setDrawWarn("");
     }
@@ -2718,14 +2763,17 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       if ("error" in result) {
         setSubdivideConceptError(result.error);
         setSubdivideConcept(null);
+        setSubdivideConceptFingerprint(null);
         setSubdivideActiveAltId(null);
         return;
       }
       setSubdivideConceptError(null);
       setSubdivideConcept(result);
+      setSubdivideConceptFingerprint(subdivideConceptInputFingerprint());
       setSubdivideActiveAltId(result.alternatives[0]?.id ?? null);
       setSubdivideHighlightId(null);
       setSubdividePresentation("overview");
+      onSubdivideSectionChangeRef.current?.("results");
     }
 
     subdivideFrontageClickRef.current = (pt) => {
@@ -2740,6 +2788,8 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       }));
       setSubdivideFrontageDraft(null);
       setSubdivideFrontagePick(false);
+      onSubdivideMapActionChangeRef.current?.(null);
+      onSubdivideSectionChangeRef.current?.("layout");
     };
 
     function enterSubdivide() {
@@ -3074,6 +3124,168 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       };
     }, [tool, subdividePin, subdivideParcels]);
 
+    // Publish Subdivide desk props into the Research bottom sheet host.
+    useEffect(() => {
+      const publish = onSubdivideDeskChangeRef.current;
+      if (!publish) return;
+      if (tool !== "subdivide") {
+        publish(null);
+        return;
+      }
+      const conceptStale =
+        subdivideConcept != null &&
+        subdivideConceptFingerprint != null &&
+        subdivideConceptFingerprint !== subdivideConceptInputFingerprint();
+
+      const applyHighlight = (id: string | null) => {
+        if (id == null) {
+          setSubdivideHighlightId(null);
+          return;
+        }
+        const kindMap: Record<string, string | undefined> = {
+          residential: "residential_lot",
+          "residential-range": "residential_lot",
+          commercial: "commercial_lot",
+          green: "green",
+          drainage: "drainage_reservation",
+          roads: "road",
+          parent: "parent",
+          frontage: "entrance",
+          unallocated: undefined,
+        };
+        const kind = kindMap[id];
+        if (kind) {
+          setSubdivideHighlightId(`kind:${kind}`);
+          return;
+        }
+        setSubdivideHighlightId(id);
+      };
+
+      const desk: ShiSubdivideDeskProps = {
+        parcels: subdivideParcels,
+        topology: subdivideTopology,
+        topologyLoading: subdivideTopoLoading,
+        topologyError: subdivideTopoError,
+        lotGoals: subdivideLotGoals,
+        onLotGoalsChange: setSubdivideLotGoals,
+        goal: subdivideGoal,
+        onGoalChange: setSubdivideGoal,
+        commercial: subdivideCommercial,
+        onCommercialChange: setSubdivideCommercial,
+        priorities: subdividePriorities,
+        onPrioritiesChange: setSubdividePriorities,
+        frontagePickActive: subdivideFrontagePick,
+        onFrontagePickToggle: (active) => {
+          setSubdivideFrontagePick(active);
+          if (!active) setSubdivideFrontageDraft(null);
+        },
+        conceptBundle: subdivideConcept,
+        conceptError: subdivideConceptError,
+        conceptStale,
+        activeAltId: subdivideActiveAltId,
+        onActiveAltChange: setSubdivideActiveAltId,
+        presentation: subdividePresentation,
+        onPresentationChange: setSubdividePresentation,
+        overlayOpacity: subdivideOverlayOpacity,
+        onOverlayOpacityChange: setSubdivideOverlayOpacity,
+        highlightId: subdivideHighlightId,
+        onHighlightChange: applyHighlight,
+        onGenerate: handleSubdivideGenerate,
+        onClearConcept: () => {
+          setSubdivideConcept(null);
+          setSubdivideConceptError(null);
+          setSubdivideConceptFingerprint(null);
+          setSubdivideActiveAltId(null);
+          setSubdivideHighlightId(null);
+          clearSubdivideConceptOverlay();
+        },
+        flood: subdivideFlood,
+        environment: subdivideEnvironment,
+        siteContext: subdivideSiteContext,
+        onClear: clearSubdivideSelection,
+        onRemoveParcel: (key) => {
+          setSubdivideParcels((prev) => {
+            const next = prev.filter((p) => p.key !== key);
+            if (next.length === 0) {
+              setSubdivideFlood(null);
+              setSubdivideEnvironment(null);
+              setSubdivideSiteContext(null);
+              setSubdividePin(null);
+              setSubdivideTopology(null);
+              setSubdivideConcept(null);
+              setSubdivideConceptError(null);
+              setSubdivideConceptFingerprint(null);
+              setSubdivideActiveAltId(null);
+              clearSubdivideConceptOverlay();
+            }
+            return next;
+          });
+        },
+        onExit: exitSubdivide,
+        variant: "sheet",
+        section: subdivideSection,
+        onSectionChange: (section) => {
+          onSubdivideSectionChangeRef.current?.(section);
+        },
+        mapAction: subdivideMapAction,
+        onMapActionChange: (action) => {
+          if (action === "frontage") {
+            setSubdivideFrontagePick(true);
+            setSubdivideFrontageDraft(null);
+          }
+          onSubdivideMapActionChangeRef.current?.(action);
+        },
+        onMapActionDone: () => {
+          if (subdivideMapAction === "frontage") {
+            setSubdivideFrontagePick(false);
+            setSubdivideFrontageDraft(null);
+          }
+          onSubdivideMapActionChangeRef.current?.(null);
+          if (subdivideMapAction === "select") {
+            onSubdivideSectionChangeRef.current?.("land");
+          } else if (subdivideMapAction === "frontage") {
+            onSubdivideSectionChangeRef.current?.("layout");
+          } else if (subdivideMapAction === "edit") {
+            onSubdivideSectionChangeRef.current?.("results");
+          }
+        },
+        onMapActionCancel: () => {
+          if (subdivideMapAction === "frontage") {
+            setSubdivideFrontagePick(false);
+            setSubdivideFrontageDraft(null);
+          }
+          onSubdivideMapActionChangeRef.current?.(null);
+        },
+      };
+      publish(desk);
+      return () => {
+        if (tool !== "subdivide") publish(null);
+      };
+    }, [
+      tool,
+      subdivideParcels,
+      subdivideTopology,
+      subdivideTopoLoading,
+      subdivideTopoError,
+      subdivideLotGoals,
+      subdivideGoal,
+      subdivideCommercial,
+      subdividePriorities,
+      subdivideFrontagePick,
+      subdivideConcept,
+      subdivideConceptError,
+      subdivideConceptFingerprint,
+      subdivideActiveAltId,
+      subdividePresentation,
+      subdivideOverlayOpacity,
+      subdivideHighlightId,
+      subdivideFlood,
+      subdivideEnvironment,
+      subdivideSiteContext,
+      subdivideSection,
+      subdivideMapAction,
+    ]);
+
     function removeActiveFrame() {
       if (!activeFrameId) return;
       onFramesChange(frames.filter((f) => f.localId !== activeFrameId));
@@ -3146,94 +3358,6 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         ) : null}
 
         <div className="pointer-events-none absolute inset-0 z-10">
-          {tool === "subdivide" && !chromeHidden ? (
-            <div
-              data-subdivide-desk-anchor
-              className="pointer-events-none absolute left-3 top-3 z-[11] max-h-[min(70vh,32rem)] overflow-y-auto"
-            >
-              <ShiSubdivideDesk
-                parcels={subdivideParcels}
-                topology={subdivideTopology}
-                topologyLoading={subdivideTopoLoading}
-                topologyError={subdivideTopoError}
-                lotGoals={subdivideLotGoals}
-                onLotGoalsChange={setSubdivideLotGoals}
-                goal={subdivideGoal}
-                onGoalChange={setSubdivideGoal}
-                commercial={subdivideCommercial}
-                onCommercialChange={setSubdivideCommercial}
-                priorities={subdividePriorities}
-                onPrioritiesChange={setSubdividePriorities}
-                frontagePickActive={subdivideFrontagePick}
-                onFrontagePickToggle={(active) => {
-                  setSubdivideFrontagePick(active);
-                  if (!active) setSubdivideFrontageDraft(null);
-                }}
-                conceptBundle={subdivideConcept}
-                conceptError={subdivideConceptError}
-                activeAltId={subdivideActiveAltId}
-                onActiveAltChange={setSubdivideActiveAltId}
-                presentation={subdividePresentation}
-                onPresentationChange={setSubdividePresentation}
-                overlayOpacity={subdivideOverlayOpacity}
-                onOverlayOpacityChange={setSubdivideOverlayOpacity}
-                highlightId={subdivideHighlightId}
-                onHighlightChange={(id) => {
-                  if (id == null) {
-                    setSubdivideHighlightId(null);
-                    return;
-                  }
-                  const kindMap: Record<string, string | undefined> = {
-                    residential: "residential_lot",
-                    "residential-range": "residential_lot",
-                    commercial: "commercial_lot",
-                    green: "green",
-                    drainage: "drainage_reservation",
-                    roads: "road",
-                    parent: "parent",
-                    frontage: "entrance",
-                    unallocated: undefined,
-                  };
-                  const kind = kindMap[id];
-                  if (kind) {
-                    setSubdivideHighlightId(`kind:${kind}`);
-                    return;
-                  }
-                  setSubdivideHighlightId(id);
-                }}
-                onGenerate={handleSubdivideGenerate}
-                onClearConcept={() => {
-                  setSubdivideConcept(null);
-                  setSubdivideConceptError(null);
-                  setSubdivideActiveAltId(null);
-                  setSubdivideHighlightId(null);
-                  clearSubdivideConceptOverlay();
-                }}
-                flood={subdivideFlood}
-                environment={subdivideEnvironment}
-                siteContext={subdivideSiteContext}
-                onClear={clearSubdivideSelection}
-                onRemoveParcel={(key) => {
-                  setSubdivideParcels((prev) => {
-                    const next = prev.filter((p) => p.key !== key);
-                    if (next.length === 0) {
-                      setSubdivideFlood(null);
-                      setSubdivideEnvironment(null);
-                      setSubdivideSiteContext(null);
-                      setSubdividePin(null);
-                      setSubdivideTopology(null);
-                      setSubdivideConcept(null);
-                      setSubdivideConceptError(null);
-                      setSubdivideActiveAltId(null);
-                      clearSubdivideConceptOverlay();
-                    }
-                    return next;
-                  });
-                }}
-                onExit={exitSubdivide}
-              />
-            </div>
-          ) : null}
           {!chromeHidden ? (
             <div
               data-map-bottom-chrome
@@ -3800,8 +3924,8 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                       className="story-map-tool"
                       title={
                         subdivideParcels.length > 0
-                          ? "Clear selection (Esc)"
-                          : "Exit Subdivide (Esc)"
+                          ? "Clear selection"
+                          : "Exit Subdivide"
                       }
                     >
                       <X className="h-3.5 w-3.5" />
@@ -3871,9 +3995,14 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                       ? "Tap precise ends · undo/redo · X clears"
                       : "Tap next point · undo/redo · X clears"
                     : tool === "subdivide"
-                      ? subdivideParcels.length === 0
-                        ? "Tap parcels to select · tap again to remove"
-                        : `${subdivideParcels.length} selected · tap to toggle · Esc clears`
+                      ? subdivideMapAction === "frontage" ||
+                        subdivideFrontagePick
+                        ? "Tap two boundary points · Done / Cancel in sheet"
+                        : subdivideMapAction === "edit"
+                          ? "Adjust map view · Done in sheet when finished"
+                          : subdivideParcels.length === 0
+                            ? "Tap parcels to select · tap again to remove"
+                            : `${subdivideParcels.length} selected · tap to toggle · Clear in tools`
                       : tool === "rectangle"
                         ? boxDraftActive
                           ? "Move to size · click second corner · Esc cancel"
