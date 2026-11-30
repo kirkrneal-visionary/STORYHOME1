@@ -43,6 +43,7 @@ import type { SubdivideTopologyResult } from "@/lib/shi/subdivide-topology";
 import {
   DEFAULT_SUBDIVIDE_LOT_GOALS,
   SUBDIVIDE_MAX_SELECTION,
+  asSubdivideGeometry,
   subdivideParcelKey,
   type SubdivideLotGoals,
   type SubdivideSelectedParcel,
@@ -2294,7 +2295,8 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       setTool("subdivide");
       // Seed from the open Research parcel when entering empty.
       setSubdivideParcels((prev) => {
-        if (prev.length > 0 || !selected?.geojson || !selected.source) {
+        const geom = asSubdivideGeometry(selected?.geojson);
+        if (prev.length > 0 || !geom || !selected?.source) {
           return prev;
         }
         const key = subdivideParcelKey(selected.source, selected.propId);
@@ -2307,7 +2309,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
             legalAcreage: selected.legalAcreage,
             centroidLat: selected.centroidLat,
             centroidLng: selected.centroidLng,
-            geometry: selected.geojson,
+            geometry: geom,
             situsAddress: selected.situsAddress,
           },
         ];
@@ -2373,7 +2375,8 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
           preferredSource: preferredSourceRef.current,
         })
           .then((property) => {
-            if (!property?.geojson) {
+            const geom = asSubdivideGeometry(property?.geojson);
+            if (!property || !geom) {
               setDrawWarn(`No geometry for ${sel.propId}`);
               setSubdivideParcels((cur) => cur.filter((p) => p.key !== key));
               return;
@@ -2389,7 +2392,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                       legalAcreage: property.legalAcreage,
                       centroidLat: property.centroidLat,
                       centroidLng: property.centroidLng,
-                      geometry: property.geojson!,
+                      geometry: geom,
                       situsAddress: property.situsAddress,
                     }
                   : p,

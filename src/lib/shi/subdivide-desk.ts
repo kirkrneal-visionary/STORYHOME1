@@ -35,6 +35,10 @@ export const DEFAULT_SUBDIVIDE_LOT_GOALS: SubdivideLotGoals = {
   targetMode: "preset",
 };
 
+export type SubdivideParcelGeometry =
+  | { type: "Polygon"; coordinates: number[][][] }
+  | { type: "MultiPolygon"; coordinates: number[][][][] };
+
 export type SubdivideSelectedParcel = {
   key: string;
   source: string;
@@ -43,12 +47,36 @@ export type SubdivideSelectedParcel = {
   legalAcreage: number | null;
   centroidLat: number | null;
   centroidLng: number | null;
-  geometry:
-    | { type: "Polygon"; coordinates: number[][][] }
-    | { type: "MultiPolygon"; coordinates: number[][][][] };
+  geometry: SubdivideParcelGeometry;
   /** Observed situs for desk list — optional. */
   situsAddress: string | null;
 };
+
+/** Narrow CAD geojson to a discriminant-safe Polygon | MultiPolygon. */
+export function asSubdivideGeometry(
+  geo:
+    | {
+        type: "Polygon" | "MultiPolygon";
+        coordinates: number[][][] | number[][][][];
+      }
+    | null
+    | undefined,
+): SubdivideParcelGeometry | null {
+  if (!geo) return null;
+  if (geo.type === "Polygon") {
+    return {
+      type: "Polygon",
+      coordinates: geo.coordinates as number[][][],
+    };
+  }
+  if (geo.type === "MultiPolygon") {
+    return {
+      type: "MultiPolygon",
+      coordinates: geo.coordinates as number[][][][],
+    };
+  }
+  return null;
+}
 
 export function subdivideParcelKey(source: string, propId: string): string {
   return `${source}::${propId}`;
