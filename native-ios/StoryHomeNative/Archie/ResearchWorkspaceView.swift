@@ -98,6 +98,8 @@ struct ResearchWorkspaceView: View {
   var onOpenProspect: () -> Void
   var externalCameraFocus: ResearchMapView.CameraFocus?
   var externalCameraNonce: Int
+  /// Extra top inset so Back/search clear floating Archie module tiles.
+  var topChromeClearance: CGFloat = 0
 
   @State private var selected: ResearchMapView.ParcelPick?
   @State private var property: PropertyDTO?
@@ -178,6 +180,10 @@ struct ResearchWorkspaceView: View {
       let deskH = sheetPresented
         ? deskHeight(for: sheetSnap, viewportH: geo.size.height)
         : 0
+      // Map fills the room; chrome pads into safe areas so MAP|TOOLS|DESK stays readable.
+      let topPad = geo.safeAreaInsets.top + topChromeClearance + 6
+      let bottomPad = max(geo.safeAreaInsets.bottom, 8)
+        + (sheetPresented ? deskH + 10 : 12)
       ZStack(alignment: .bottom) {
         ResearchMapView(
           onParcelPicked: { pick in
@@ -206,8 +212,12 @@ struct ResearchWorkspaceView: View {
           onLoadStateChange: { mapLoadState = $0 },
           onTerrainMeshChange: { terrainMeshWired = $0 },
           onMeasureTap: { coord in
+            // Append only — never fitBounds / camera-follow on measure vertices.
             measurePoints.append(coord)
             measureRedoStack = []
+            if measurePoints.count >= 1 {
+              toolNote = "Tap next point · undo/redo · X clears"
+            }
           },
           onDrawPolygonSealed: { points in
             drawPolygon = points
@@ -222,7 +232,7 @@ struct ResearchWorkspaceView: View {
             toolNote = "Draw a loop · release to seal"
           }
         )
-        .ignoresSafeArea()
+        .frame(width: geo.size.width, height: geo.size.height)
         .allowsHitTesting(nav.drawerProgress < 0.05)
         // Content-sized overlays (not a full-screen VStack) — map keeps pan/draw hits.
         .overlay(alignment: .top) {
@@ -235,14 +245,14 @@ struct ResearchWorkspaceView: View {
             mapLoadBanner
           }
           .padding(.horizontal, 10)
-          .padding(.top, 6)
+          .padding(.top, topPad)
         }
         .overlay(alignment: .bottom) {
           if !chromeHiddenForSheet {
             mapChromeDock
               .padding(.horizontal, 10)
-              // Web: bottom: calc(var(--sheet-h) + 0.7rem)
-              .padding(.bottom, sheetPresented ? deskH + 10 : 16)
+              // Web: bottom: calc(var(--sheet-h) + 0.7rem) + home-indicator safe area.
+              .padding(.bottom, bottomPad)
           }
         }
         .overlay(alignment: .bottom) {
@@ -256,7 +266,8 @@ struct ResearchWorkspaceView: View {
       .animation(.easeOut(duration: 0.28), value: sheetSnap)
       .animation(.easeOut(duration: 0.28), value: sheetPresented)
     }
-    .ignoresSafeArea(edges: .bottom)
+    // Edge-to-edge map under status bar + home indicator; chrome uses inset pads above.
+    .ignoresSafeArea()
     .onChange(of: externalCameraNonce) { _, nonce in
       guard nonce != appliedExternalNonce, let focus = externalCameraFocus else { return }
       appliedExternalNonce = nonce
