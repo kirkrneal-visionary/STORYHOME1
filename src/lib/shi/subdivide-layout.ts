@@ -456,6 +456,145 @@ function polylineLength(pts: Vec[]): number {
 }
 
 /**
+ * Walk a straight sample line across the bbox; return contiguous in-parent
+ * centerline segments (handles multi-ring / notched parents).
+ */
+function traceSegmentsAcrossParent(
+  frame: LocalFrame,
+  rings: LayoutRingSet,
+  origin: Vec,
+  dir: Vec,
+  extent: number,
+  step = 12,
+): Vec[][] {
+  const u = norm(dir);
+  const segments: Vec[][] = [];
+  let cur: Vec[] = [];
+  const start = add(origin, scale(u, -extent));
+  const steps = Math.ceil((extent * 2) / step) + 1;
+  for (let i = 0; i <= steps; i++) {
+    const p = add(start, scale(u, i * step));
+    if (localInParent(frame, rings, p)) {
+      cur.push(p);
+    } else if (cur.length >= 2) {
+      segments.push(cur);
+      cur = [];
+    } else {
+      cur = [];
+    }
+  }
+  if (cur.length >= 2) segments.push(cur);
+  return segments;
+}
+
+/**
+ * Dense road grid clipped to the parent — parallel aisles + connectors.
+ * Spacing follows lot depth so lots can pack along both sides.
+ */
+function buildSiteRoadGrid(
+  frame: LocalFrame,
+  rings: LayoutRingSet,
+  box: { minX: number; maxX: number; minY: number; maxY: number },
+  aisleDir: Vec,
+  lotDepthM: number,
+  rowWidthM: number,
+  priorities: SubdividePriorities,
+): Vec[][] {
+  const across = norm(perp(aisleDir));
+  const siteW = box.maxX - box.minX;
+  const siteH = box.maxY - box.minY;
+  const extent = Math.hypot(siteW, siteH) * 0.65;
+  const center = {
+    x: (box.minX + box.maxX) / 2,
+    y: (box.minY + box.maxY) / 2,
+  };
+
+  // One aisle per double-loaded block: depth + ROW + depth + margin.
+  let aisleSpacing =
+    lotDepthM * 2 + rowWidthM + (priorities.moreLots ? 8 : 18);
+  if (priorities.lessRoad) aisleSpacing *= 1.45;
+  aisleSpacing = Math.max(rowWidthM + 40, Math.min(aisleSpacing, 220));
+
+  const crossSpacing = priorities.lessRoad
+    ? Math.max(120, aisleSpacing * 1.6)
+    : priorities.moreLots
+      ? Math.max(70, aisleSpacing * 0.85)
+      : Math.max(90, aisleSpacing * 1.1);
+
+  const roads: Vec[][] = [];
+  const pushUnique = (seg: Vec[]) => {
+    if (seg.length < 2) return;
+    const a = seg[0]!;
+    const b = seg[seg.length - 1]!;
+    const dup = roads.some((r) => {
+      const ra = r[0]!;
+      const rb = r[r.length - 1]!;
+      return (
+        (len(sub(ra, a)) < 8 && len(sub(rb, b)) < 8) ||
+        (len(sub(ra, b)) < 8 && len(sub(rb, a)) < 8)
+      );
+    });
+    if (!dup) roads.push(seg);
+  };
+
+  const aisleReach = Math.max(siteW, siteH) * 0.55;
+  for (let o = -aisleReach; o <= aisleReach + 1; o += aisleSpacing) {
+    const origin = add(center, scale(across, o));
+    for (const seg of traceSegmentsAcrossParent(
+      frame,
+      rings,
+      origin,
+      aisleDir,
+      extent,
+    )) {
+      pushUnique(seg);
+    }
+  }
+
+  const crossReach = Math.max(siteW, siteH) * 0.55;
+  for (let o = -crossReach; o <= crossReach + 1; o += crossSpacing) {
+    const origin = add(center, scale(aisleDir, o));
+    for (const seg of traceSegmentsAcrossParent(
+      frame,
+      rings,
+      origin,
+      across,
+      extent,
+    )) {
+      // Keep connectors that actually span a useful distance
+      if (polylineLength(seg) >= Math.min(40, aisleSpacing * 0.35)) {
+        pushUnique(seg);
+      }
+    }
+  }
+
+  return roads;
+}
+
+/** Nearest point on any road polyline to a query point. */
+function nearestOnRoads(
+  roads: Vec[][],
+  q: Vec,
+): { p: Vec; roadIdx: number } | null {
+  let best: { p: Vec; roadIdx: number; d: number } | null = null;
+  for (let ri = 0; ri < roads.length; ri++) {
+    const cl = roads[ri]!;
+    for (let i = 0; i < cl.length - 1; i++) {
+      const a = cl[i]!;
+      const b = cl[i + 1]!;
+      const ab = sub(b, a);
+      const ab2 = ab.x * ab.x + ab.y * ab.y;
+      let t = ab2 < 1e-9 ? 0 : (sub(q, a).x * ab.x + sub(q, a).y * ab.y) / ab2;
+      t = Math.max(0, Math.min(1, t));
+      const p = add(a, scale(ab, t));
+      const d = len(sub(q, p));
+      if (!best || d < best.d) best = { p, roadIdx: ri, d };
+    }
+  }
+  return best ? { p: best.p, roadIdx: best.roadIdx } : null;
+}
+
+/**
  * Build coordinated layout features for one alternative.
  */
 export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
@@ -598,74 +737,74 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   );
   const lotDepthUse = (targetAcres * SQ_M_PER_ACRE) / lotFrontageM;
 
-  // Road network: primary spine + optional cross streets (no forced cul-de-sacs)
+  // Road network: site-wide aisle grid clipped to parent (handles notches / multi-ring).
+  // Prefer aisles roughly perpendicular to the chosen frontage so lots face the entrance edge.
+  let aisleDir = inward;
+  if (Math.abs(aisleDir.x * edgeDir.x + aisleDir.y * edgeDir.y) > 0.85) {
+    aisleDir = perp(edgeDir);
+  }
+  // Align aisles to the longer site axis when the parent is strongly elongated.
   const elongated = Math.max(siteW, siteH) / Math.max(1, Math.min(siteW, siteH));
-  const spineBudget =
-    Math.min(siteDiag * 0.72, Math.max(siteW, siteH) * 0.85) *
-    (priorities.lessRoad ? 0.75 : 1);
-
-  const primary = spineFromEntrance(
-    frame,
-    rings,
-    edgeMid,
-    inward,
-    spineBudget,
-  );
-
-  const roads: Vec[][] = [];
-  if (primary.length >= 2) roads.push(primary);
-
-  // Secondary: along long axis if elongated, else a few cross streets
-  const crossCount = priorities.lessRoad
-    ? elongated > 1.6
-      ? 1
-      : 0
-    : priorities.moreLots
-      ? elongated > 1.4
-        ? 3
-        : 2
-      : elongated > 1.5
-        ? 2
-        : 1;
-
-  if (primary.length >= 2 && crossCount > 0) {
-    const crossDir = norm(perp(inward));
-    const span = Math.max(siteW, siteH) * 0.35;
-    for (let i = 1; i <= crossCount; i++) {
-      const t = i / (crossCount + 1);
-      const idx = Math.min(
-        primary.length - 1,
-        Math.max(1, Math.floor(t * (primary.length - 1))),
-      );
-      const hinge = primary[idx]!;
-      const left: Vec[] = [];
-      const right: Vec[] = [];
-      let cur = hinge;
-      for (let s = 0; s < span; s += 14) {
-        const next = add(cur, scale(crossDir, -14));
-        if (!localInParent(frame, rings, next)) break;
-        left.push(next);
-        cur = next;
-      }
-      cur = hinge;
-      for (let s = 0; s < span; s += 14) {
-        const next = add(cur, scale(crossDir, 14));
-        if (!localInParent(frame, rings, next)) break;
-        right.push(next);
-        cur = next;
-      }
-      const cross = [...left.reverse(), hinge, ...right];
-      if (cross.length >= 3) roads.push(cross);
-    }
+  if (elongated > 1.35) {
+    aisleDir = siteW >= siteH ? { x: 1, y: 0 } : { x: 0, y: 1 };
   }
 
-  // Follow-terrain: gently bias the primary tip downhill (does not invent cul-de-sacs)
-  if (priorities.followTerrain && primary.length >= 4) {
-    const down = norm(aspectDownhill(terrain));
-    const tip = primary[primary.length - 1]!;
-    const nudged = add(tip, scale(down, 18));
-    if (localInParent(frame, rings, nudged)) {
-      roads[0] = [...primary.slice(0, -1), nudged];
+  const roads: Vec[][] = buildSiteRoadGrid(
+    frame,
+    rings,
+    box,
+    aisleDir,
+    lotDepthUse,
+    rowWidthM,
+    priorities,
+  );
+
+  // Entrance stub: connect frontage mid-point to the nearest road.
+  const nearest = nearestOnRoads(roads, edgeMid);
+  if (nearest && len(sub(nearest.p, edgeMid)) > 6) {
+    const stub = spineFromEntrance(
+      frame,
+      rings,
+      edgeMid,
+      norm(sub(nearest.p, edgeMid)),
+      len(sub(nearest.p, edgeMid)) + 8,
+      8,
+    );
+    if (stub.length >= 2) roads.unshift(stub);
+  } else if (roads.length === 0) {
+    // Fallback spine when the grid finds nothing (degenerate parent).
+    const spineBudget =
+      Math.min(siteDiag * 0.72, Math.max(siteW, siteH) * 0.85) *
+      (priorities.lessRoad ? 0.75 : 1);
+    const primary = spineFromEntrance(
+      frame,
+      rings,
+      edgeMid,
+      inward,
+      spineBudget,
+    );
+    if (primary.length >= 2) roads.push(primary);
+  }
+
+  // Follow-terrain: gently bias the longest road tip downhill (no forced cul-de-sacs).
+  if (priorities.followTerrain && roads.length > 0) {
+    let longestIdx = 0;
+    let longestLen = 0;
+    for (let i = 0; i < roads.length; i++) {
+      const L = polylineLength(roads[i]!);
+      if (L > longestLen) {
+        longestLen = L;
+        longestIdx = i;
+      }
+    }
+    const primary = roads[longestIdx]!;
+    if (primary.length >= 4) {
+      const down = norm(aspectDownhill(terrain));
+      const tip = primary[primary.length - 1]!;
+      const nudged = add(tip, scale(down, 18));
+      if (localInParent(frame, rings, nudged)) {
+        roads[longestIdx] = [...primary.slice(0, -1), nudged];
+      }
     }
   }
 
@@ -828,87 +967,119 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     }
   }
 
-  function findReservePocket(
+  function collectPocketCandidates(
     bias: Vec,
-    targetAcres: number,
     avoid: LatLng[][],
-  ): LatLng[] | null {
-    const side = Math.sqrt(Math.max(targetAcres, 0.4) * SQ_M_PER_ACRE);
+  ): Array<{ c: Vec; score: number }> {
     const scores: Array<{ c: Vec; score: number }> = [];
-    const step = Math.max(20, Math.min(siteW, siteH) / 8);
+    const step = Math.max(16, Math.min(siteW, siteH) / 10);
     for (let x = box.minX + step * 0.5; x < box.maxX; x += step) {
       for (let y = box.minY + step * 0.5; y < box.maxY; y += step) {
         const c = { x, y };
         if (!localInParent(frame, rings, c)) continue;
+        const probe = [
+          { x: c.x - 8, y: c.y - 8 },
+          { x: c.x + 8, y: c.y - 8 },
+          { x: c.x + 8, y: c.y + 8 },
+          { x: c.x - 8, y: c.y + 8 },
+        ].map((p) => toLatLng(frame, p));
+        if (ringsOverlapLots(probe, avoid, frame)) continue;
         const score = c.x * bias.x + c.y * bias.y;
         scores.push({ c, score });
       }
     }
     scores.sort((a, b) => b.score - a.score);
-    for (const { c } of scores.slice(0, 24)) {
-      for (let scaleN = 1; scaleN >= 0.4; scaleN -= 0.1) {
-        const h = (side / 2) * scaleN;
-        const rect = [
-          { x: c.x - h, y: c.y - h },
-          { x: c.x + h, y: c.y - h },
-          { x: c.x + h, y: c.y + h },
-          { x: c.x - h, y: c.y + h },
-        ].map((p) => toLatLng(frame, p));
-        if (!allCornersInside(rings, rect)) continue;
-        if (ringsOverlapLots(rect, avoid, frame)) continue;
-        return rect;
-      }
+    return scores;
+  }
+
+  function tryPocketAt(
+    c: Vec,
+    targetAcres: number,
+    avoid: LatLng[][],
+  ): LatLng[] | null {
+    const side = Math.sqrt(Math.max(targetAcres, 0.35) * SQ_M_PER_ACRE);
+    for (let scaleN = 1; scaleN >= 0.35; scaleN -= 0.08) {
+      const h = (side / 2) * scaleN;
+      const rect = [
+        { x: c.x - h, y: c.y - h },
+        { x: c.x + h, y: c.y - h },
+        { x: c.x + h, y: c.y + h },
+        { x: c.x - h, y: c.y + h },
+      ].map((p) => toLatLng(frame, p));
+      if (!allCornersInside(rings, rect)) continue;
+      if (ringsOverlapLots(rect, avoid, frame)) continue;
+      return rect;
     }
     return null;
   }
 
-  // Drainage reservation — downhill-biased pocket inside parent
-  let drainageAcres = 0;
-  const drainTarget = parentAcres * drainageFraction(priorities);
-  {
-    const down = norm(aspectDownhill(terrain));
-    const ok = findReservePocket(down, drainTarget, occupied);
-    if (ok) {
+  function placeReservePockets(
+    kind: "green" | "drainage_reservation",
+    bias: Vec,
+    targetAcres: number,
+    idPrefix: string,
+    honesty: SubdivideHonestyTag,
+    maxPockets: number,
+  ): number {
+    let placedAcres = 0;
+    let n = 0;
+    const candidates = collectPocketCandidates(bias, occupied);
+    for (const { c } of candidates) {
+      if (placedAcres >= targetAcres * 0.92 || n >= maxPockets) break;
+      const remain = Math.max(0.35, targetAcres - placedAcres);
+      const ok = tryPocketAt(c, remain, occupied);
+      if (!ok) continue;
       const acres = acresOfRing(ok);
-      drainageAcres = acres;
+      if (acres < 0.25) continue;
+      n += 1;
+      placedAcres += acres;
+      const label =
+        kind === "green"
+          ? n === 1
+            ? `Green space · ${acres.toFixed(2)} ac`
+            : `Green space ${n} · ${acres.toFixed(2)} ac`
+          : n === 1
+            ? `Drainage reservation · ${acres.toFixed(2)} ac`
+            : `Drainage reservation ${n} · ${acres.toFixed(2)} ac`;
       features.push(
         polyFeature(ok, {
-          kind: "drainage_reservation",
-          id: "D1",
-          label: `Drainage reservation · ${acres.toFixed(2)} ac`,
+          kind,
+          id: `${idPrefix}${n}`,
+          label,
           acres: Number(acres.toFixed(4)),
-          honesty: "Unresolved",
+          honesty,
           altId,
         }),
       );
       occupied.push(ok);
-    } else {
-      gaps.push("Drainage reservation pocket could not fit inside parent.");
     }
+    return placedAcres;
   }
 
-  // Green reservation — uphill / opposite bias
-  let greenAcres = 0;
-  const greenTarget = parentAcres * greenFraction(priorities);
-  {
-    const up = scale(norm(aspectDownhill(terrain)), -1);
-    const ok = findReservePocket(up, greenTarget, occupied);
-    if (ok) {
-      const acres = acresOfRing(ok);
-      greenAcres = acres;
-      features.push(
-        polyFeature(ok, {
-          kind: "green",
-          id: "G1",
-          label: `Green space · ${acres.toFixed(2)} ac`,
-          acres: Number(acres.toFixed(4)),
-          honesty: "Assumption",
-          altId,
-        }),
-      );
-      occupied.push(ok);
-    }
+  // Drainage reservation — downhill-biased pocket(s) inside parent
+  const drainTarget = parentAcres * drainageFraction(priorities);
+  const drainageAcres = placeReservePockets(
+    "drainage_reservation",
+    norm(aspectDownhill(terrain)),
+    drainTarget,
+    "D",
+    "Unresolved",
+    priorities.followTerrain ? 3 : 2,
+  );
+  if (drainageAcres <= 0) {
+    gaps.push("Drainage reservation pocket could not fit inside parent.");
   }
+
+  // Green reservation — uphill / opposite bias (before lots so parks are reserved)
+  const greenTarget = parentAcres * greenFraction(priorities);
+  let greenAcres = placeReservePockets(
+    "green",
+    scale(norm(aspectDownhill(terrain)), -1),
+    greenTarget,
+    "G",
+    "Assumption",
+    priorities.moreGreen ? 4 : 3,
+  );
 
   // Residential lots along roads (cumulative distance — segments are short steps)
   const resLots: { ring: LatLng[]; acres: number }[] = [];
@@ -935,17 +1106,16 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   }
 
   if (goal !== "commercial") {
-    const gap = priorities.moreLots ? 2 : 6;
+    const gap = priorities.moreLots ? 2 : 4;
     const curb = halfRow + 2;
     for (const cl of roads) {
       if (cl.length < 2) continue;
       const total = polylineLength(cl);
       // Skip a half-lot near entrance / tip so lots don't overhang ends
-      let cursor = lotFrontageM * 0.15;
-      while (cursor + lotFrontageM <= total - lotFrontageM * 0.1) {
+      let cursor = lotFrontageM * 0.12;
+      while (cursor + lotFrontageM <= total - lotFrontageM * 0.08) {
         const at = pointAlongPolyline(cl, cursor);
-        const atEnd = pointAlongPolyline(cl, cursor + lotFrontageM);
-        if (!at || !atEnd) break;
+        if (!at) break;
         const along = at.along;
         const across = norm(perp(along));
         for (const side of [1, -1] as const) {
@@ -961,6 +1131,22 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           const corners = cornersL.map((p) => toLatLng(frame, p));
           if (!allCornersInside(rings, corners)) continue;
           if (ringsOverlapLots(corners, occupied, frame)) continue;
+          // Reject lots that sit on a road centerline
+          const lotC = {
+            x: cornersL.reduce((s, p) => s + p.x, 0) / cornersL.length,
+            y: cornersL.reduce((s, p) => s + p.y, 0) / cornersL.length,
+          };
+          let onRoad = false;
+          for (const road of roads) {
+            for (let i = 0; i < road.length - 1; i++) {
+              if (distPointSeg(lotC, road[i]!, road[i + 1]!) < halfRow * 0.85) {
+                onRoad = true;
+                break;
+              }
+            }
+            if (onRoad) break;
+          }
+          if (onRoad) continue;
           const acres = acresOfRing(corners);
           if (acres + 1e-6 < minAcres * 0.85) continue;
           if (acres > targetAcres * 1.6) continue;
@@ -991,6 +1177,74 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         altId,
       }),
     );
+  }
+
+  // Leftover open-space fill — turn unused interior into green cells so the
+  // concept plan reads as a full site, not a sparse corner sketch.
+  {
+    const usedSoFar =
+      trimmed.reduce((s, l) => s + l.acres, 0) +
+      commercialAcres +
+      roadRowAcres +
+      greenAcres +
+      drainageAcres;
+    const leftover = Math.max(0, parentAcres - usedSoFar);
+    // Keep a small edge remainder; fill most leftover as green open space.
+    const fillTarget = Math.max(
+      0,
+      leftover - Math.min(2.5, parentAcres * 0.04),
+    );
+    if (fillTarget > 0.5) {
+      const cellAcres = Math.min(
+        1.25,
+        Math.max(0.4, fillTarget / Math.max(4, Math.ceil(fillTarget / 1.0))),
+      );
+      const side = Math.sqrt(cellAcres * SQ_M_PER_ACRE);
+      const step = side * 0.92;
+      let gN = features.filter((f) => f.properties.kind === "green").length;
+      let filled = 0;
+      for (let x = box.minX + side * 0.55; x < box.maxX && filled < fillTarget; x += step) {
+        for (
+          let y = box.minY + side * 0.55;
+          y < box.maxY && filled < fillTarget;
+          y += step
+        ) {
+          const c = { x, y };
+          if (!localInParent(frame, rings, c)) continue;
+          const h = side / 2;
+          const rectL = [
+            { x: c.x - h, y: c.y - h },
+            { x: c.x + h, y: c.y - h },
+            { x: c.x + h, y: c.y + h },
+            { x: c.x - h, y: c.y + h },
+          ];
+          const rect = rectL.map((p) => toLatLng(frame, p));
+          if (!allCornersInside(rings, rect)) continue;
+          if (ringsOverlapLots(rect, occupied, frame)) continue;
+          const acres = acresOfRing(rect);
+          if (acres < 0.25) continue;
+          gN += 1;
+          filled += acres;
+          greenAcres += acres;
+          features.push(
+            polyFeature(rect, {
+              kind: "green",
+              id: `G${gN}`,
+              label: `Open space · ${acres.toFixed(2)} ac`,
+              acres: Number(acres.toFixed(4)),
+              honesty: "Assumption",
+              altId,
+            }),
+          );
+          occupied.push(rect);
+        }
+      }
+      if (filled > 0.4) {
+        assumptions.push(
+          "Remaining interior after roads/lots reserved as open-space green (Assumption) — not a park dedication.",
+        );
+      }
+    }
   }
 
   const resAcresArr = trimmed.map((l) => l.acres);

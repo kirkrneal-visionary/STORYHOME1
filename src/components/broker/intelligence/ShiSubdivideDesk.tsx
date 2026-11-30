@@ -337,8 +337,9 @@ const MAP_ACTION_COPY: Record<
     instruction: "Tap two points on the parcel boundary for commercial frontage.",
   },
   edit: {
-    title: "Edit layout",
-    instruction: "Pan and zoom the map. Tap a result row or lot to highlight it.",
+    title: "Inspect layout",
+    instruction:
+      "Pan and zoom to inspect roads and lots. Tap a Results row to highlight that use. Change Layout priorities and Update layout to redraw.",
   },
 };
 
@@ -1237,19 +1238,19 @@ export function ShiSubdivideDesk({
                 className="flex flex-wrap gap-3 rounded-lg bg-[color-mix(in_srgb,var(--paper)_6%,transparent)] px-3 py-2 text-[12px] text-[var(--paper)]"
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#2f6b4f]" /> R lots
+                  <span className="h-2.5 w-2.5 rounded-sm bg-[#3d6e4a]" /> R lots
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-sm bg-[#c4893c]" /> C lots
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#5f9e4a]" /> Green
+                  <span className="h-2.5 w-2.5 rounded-sm bg-[#6fad52]" /> Green
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-sm bg-[#4a7fa0]" /> Drainage
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#d9d4c8] ring-1 ring-[#5a554c]/60" />{" "}
+                  <span className="h-2.5 w-2.5 rounded-sm bg-[#e8e4da] ring-1 ring-[#4a453c]/60" />{" "}
                   Roads
                 </span>
               </div>
