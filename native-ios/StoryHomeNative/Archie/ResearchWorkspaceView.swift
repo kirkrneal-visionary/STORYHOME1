@@ -106,7 +106,9 @@ struct ResearchWorkspaceView: View {
   @State private var status: String?
   @State private var busy = false
   @State private var savedFrameId: String?
-  @State private var cameraFocus: ResearchMapView.CameraFocus?
+  /// One-shot camera command (generation-keyed). Desk/style updates must not re-fly.
+  @State private var cameraCommand: ResearchMapView.CameraCommand?
+  @State private var cameraCommandGeneration = 0
   /// Session camera applied on map recreate — never overwritten by corridor default.
   @State private var restoredCamera: ResearchMapView.CameraFocus?
   /// Web `sheetSnap` — overlay desk, not a system `.sheet` (map stays the room).
@@ -230,6 +232,13 @@ struct ResearchWorkspaceView: View {
       // Desk open: dock rides above Property|Area|Saved|Ask (+ home indicator).
       let bottomPad = max(bottomInset, 12)
         + (sheetPresented ? deskH + 10 : 10)
+      // County fit padding — header bar + dock/desk so the county lands in the visible map.
+      let cameraEdgePadding = UIEdgeInsets(
+        top: topPad + 44,
+        left: 28,
+        bottom: bottomPad + 48,
+        right: 28
+      )
       let overlayBlocksMap = countyPickerOpen || propertySearchOpen
       ZStack(alignment: .bottom) {
         ResearchMapView(
@@ -247,11 +256,13 @@ struct ResearchWorkspaceView: View {
             persistSession()
             Task { await loadProperty(pick) }
           },
-          cameraFocus: cameraFocus,
+          cameraCommand: cameraCommand,
           // Prefer local restore; fall back to AppNavigation session so makeUIView
           // never paints corridor default over a living session (onAppear is too late).
           restoredCamera: restoredCamera
             ?? (sessionHydrated ? nil : nav.researchSession.camera),
+          cameraEdgePadding: cameraEdgePadding,
+          selectedCountyFips: selectedCounty?.fips,
           selectedPropId: selected?.propId,
           basemap: basemap,
           showParcels: showParcels,
@@ -349,8 +360,8 @@ struct ResearchWorkspaceView: View {
     .onChange(of: externalCameraNonce) { _, nonce in
       guard nonce != appliedExternalNonce, let focus = externalCameraFocus else { return }
       appliedExternalNonce = nonce
-      cameraFocus = focus
       restoredCamera = focus
+      issueCameraCommand(.center(focus), animated: true)
       // Keep selection context; tuck desk so the map is visible.
       sheetSnap = .collapsed
       chromePanel = nil
@@ -1759,17 +1770,28 @@ struct ResearchWorkspaceView: View {
       return
     }
     countySource = county.rawValue
-    let center = county.mapCenter
-    let focus = ResearchMapView.CameraFocus(
-      latitude: center.lat,
-      longitude: center.lng,
-      zoom: county.mapZoom
-    )
-    cameraFocus = focus
-    restoredCamera = focus
     status = "\(county.displayName) · tap a parcel."
+    // Desk first so the next render's edge padding includes header + desk.
     if deskWanted { sheetPresented = true }
-    persistSession(camera: focus)
+    let b = county.bbox
+    issueCameraCommand(
+      .bounds(west: b.west, south: b.south, east: b.east, north: b.north),
+      animated: true
+    )
+    persistSession()
+  }
+
+  /// Bumps generation so only this transition flies — never sticky re-apply.
+  private func issueCameraCommand(
+    _ payload: ResearchMapView.CameraCommand.Payload,
+    animated: Bool
+  ) {
+    cameraCommandGeneration += 1
+    cameraCommand = ResearchMapView.CameraCommand(
+      generation: cameraCommandGeneration,
+      payload: payload,
+      animated: animated
+    )
   }
 
   private func hydrateFromSessionIfNeeded() {
@@ -1783,7 +1805,7 @@ struct ResearchWorkspaceView: View {
     countySource = session.countySource
     if let cam = session.camera {
       restoredCamera = cam
-      // Do not assign cameraFocus here — that would animate a deliberate fly-to.
+      // Do not issue a cameraCommand here — that would animate a deliberate fly-to.
     }
     basemap = session.basemap
     showParcels = session.showParcels
@@ -1821,8 +1843,6 @@ struct ResearchWorkspaceView: View {
       session.camera = camera
     } else if let restoredCamera {
       session.camera = restoredCamera
-    } else if let cameraFocus {
-      session.camera = cameraFocus
     }
     session.basemap = basemap
     session.showParcels = showParcels
@@ -1893,10 +1913,13 @@ struct ResearchWorkspaceView: View {
     propertyDetail = nil
     propertySearchOpen = false
     propertySearchHits = []
-    cameraFocus = .init(latitude: lat, longitude: lng, zoom: 15)
     deskWanted = true
     sheetPresented = true
     sheetSnap = .peek
+    issueCameraCommand(
+      .center(.init(latitude: lat, longitude: lng, zoom: 15)),
+      animated: true
+    )
     persistSession()
     Task { await loadProperty(pick) }
   }
@@ -2101,7 +2124,10 @@ struct ResearchWorkspaceView: View {
         return
       }
       if let lat = frame.mapCenterLat, let lng = frame.mapCenterLng {
-        cameraFocus = .init(latitude: lat, longitude: lng, zoom: frame.mapZoom ?? 15)
+        issueCameraCommand(
+          .center(.init(latitude: lat, longitude: lng, zoom: frame.mapZoom ?? 15)),
+          animated: true
+        )
       }
       status = "Reopened \(frame.name ?? "study")."
       deskWanted = false
