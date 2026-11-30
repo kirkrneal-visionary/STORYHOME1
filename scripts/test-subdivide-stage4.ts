@@ -228,6 +228,107 @@ const layoutLib = readFileSync(
 );
 assert.match(layoutLib, /layout_v1/);
 assert.match(layoutLib, /allCornersInside/);
+assert.match(layoutLib, /buildSiteRoadGrid/);
+assert.match(layoutLib, /Open space/);
+
+// Irregular two-parcel (~59.71 ac workflow): sparse spine must not leave most of the site empty.
+const irregA = {
+  source: "polk_cad",
+  propId: "demo-a",
+  geometry: {
+    type: "Polygon" as const,
+    coordinates: [
+      [
+        [-94.9425, 30.6955],
+        [-94.9393, 30.6955],
+        [-94.9393, 30.7003],
+        [-94.9415, 30.7003],
+        [-94.9415, 30.6987],
+        [-94.9425, 30.6987],
+        [-94.9425, 30.6955],
+      ],
+    ],
+  },
+};
+const irregB = {
+  source: "polk_cad",
+  propId: "demo-b",
+  geometry: {
+    type: "Polygon" as const,
+    coordinates: [
+      [
+        [-94.9393, 30.6955],
+        [-94.9367, 30.6955],
+        [-94.9367, 30.6991],
+        [-94.9381, 30.6991],
+        [-94.9381, 30.7003],
+        [-94.9393, 30.7003],
+        [-94.9393, 30.6955],
+      ],
+    ],
+  },
+};
+const irreg = generateSubdivideConcepts({
+  parcels: [irregA, irregB],
+  parentAcres: 59.71,
+  parentHonesty: "Calculated",
+  lotGoals: DEFAULT_SUBDIVIDE_LOT_GOALS,
+  goal: "residential",
+  commercial: DEFAULT_SUBDIVIDE_COMMERCIAL,
+  priorities: DEFAULT_SUBDIVIDE_PRIORITIES,
+});
+assert.ok(!("error" in irreg));
+if (!("error" in irreg)) {
+  const bal = irreg.alternatives[0]!;
+  assert.ok(
+    bal.summary.residentialLotCount >= 20,
+    `expected dense lot yield on irregular parent, got ${bal.summary.residentialLotCount}`,
+  );
+  assert.ok(
+    bal.summary.unallocatedAcres < 12,
+    `expected leftover filled, unallocated=${bal.summary.unallocatedAcres}`,
+  );
+  assert.ok(bal.summary.greenAcres > 2, "green reserves visible");
+  assert.ok(bal.summary.roadLengthFt > 4000, "site-wide road grid");
+  const yieldAlt = irreg.alternatives[1]!;
+  const greenAlt = irreg.alternatives[2]!;
+  assert.ok(
+    yieldAlt.summary.residentialLotCount !== greenAlt.summary.residentialLotCount ||
+      Math.abs(yieldAlt.summary.roadLengthFt - greenAlt.summary.roadLengthFt) > 500,
+    "alternatives must differ geometrically",
+  );
+  const irregRings = [
+    [
+      { lng: -94.9425, lat: 30.6955 },
+      { lng: -94.9393, lat: 30.6955 },
+      { lng: -94.9393, lat: 30.7003 },
+      { lng: -94.9415, lat: 30.7003 },
+      { lng: -94.9415, lat: 30.6987 },
+      { lng: -94.9425, lat: 30.6987 },
+    ],
+    [
+      { lng: -94.9393, lat: 30.6955 },
+      { lng: -94.9367, lat: 30.6955 },
+      { lng: -94.9367, lat: 30.6991 },
+      { lng: -94.9381, lat: 30.6991 },
+      { lng: -94.9381, lat: 30.7003 },
+      { lng: -94.9393, lat: 30.7003 },
+    ],
+  ];
+  for (const lot of bal.features.filter(
+    (f) => f.properties.kind === "residential_lot",
+  )) {
+    assert.equal(lot.geometry.type, "Polygon");
+    if (lot.geometry.type !== "Polygon") continue;
+    for (const c of lot.geometry.coordinates[0]!.slice(0, -1)) {
+      const pt = { lng: c[0]!, lat: c[1]! };
+      assert.ok(
+        irregRings.some((r) => pointInPolygon(pt, r)),
+        "irregular-parent lot corner outside",
+      );
+    }
+  }
+}
 
 const tsconfig = readFileSync(join(root, "tsconfig.json"), "utf8");
 assert.match(tsconfig, /scripts\/test-subdivide-stage4\.ts/);
