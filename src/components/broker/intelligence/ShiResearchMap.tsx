@@ -56,6 +56,8 @@ import {
   DEFAULT_SUBDIVIDE_PRIORITIES,
   conceptFeaturesToGeoJSON,
   generateSubdivideConcepts,
+  loadSubdivideConceptDraft,
+  saveSubdivideConceptDraft,
   type SubdivideCommercialAllocation,
   type SubdivideConceptBundle,
   type SubdivideConceptPresentation,
@@ -566,8 +568,8 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       string | null
     >(null);
     const [subdividePresentation, setSubdividePresentation] =
-      useState<SubdivideConceptPresentation>("overview");
-    const [subdivideOverlayOpacity, setSubdivideOverlayOpacity] = useState(0.55);
+      useState<SubdivideConceptPresentation>("satellite");
+    const [subdivideOverlayOpacity, setSubdivideOverlayOpacity] = useState(0.62);
     const [subdivideHighlightId, setSubdivideHighlightId] = useState<
       string | null
     >(null);
@@ -1274,25 +1276,30 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
           type: "geojson",
           data: EMPTY_FC,
         });
+        // Concept fills — Polygon and MultiPolygon (parent tracts).
         map.addLayer({
           id: SUBDIVIDE_CONCEPT_FILL_ID,
           type: "fill",
           source: SUBDIVIDE_CONCEPT_SOURCE_ID,
-          filter: ["==", ["geometry-type"], "Polygon"],
+          filter: [
+            "any",
+            ["==", ["geometry-type"], "Polygon"],
+            ["==", ["geometry-type"], "MultiPolygon"],
+          ],
           paint: {
             "fill-color": [
               "match",
               ["get", "kind"],
               "residential_lot",
-              "#3d7a5c",
+              "#2f6b4f",
               "commercial_lot",
-              "#b07a3a",
+              "#c4893c",
               "green",
-              "#6b8f4e",
+              "#5f9e4a",
               "drainage_reservation",
-              "#5a7a9a",
+              "#4a7fa0",
               "road",
-              "#6b6b6b",
+              "#d9d4c8",
               "parent",
               MAP_NAVY,
               MAP_TEAL,
@@ -1300,12 +1307,14 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
             "fill-opacity": [
               "case",
               ["==", ["get", "kind"], "parent"],
-              0.04,
+              0.06,
+              ["==", ["get", "kind"], "road"],
+              0.88,
               [
                 "case",
                 ["boolean", ["get", "highlighted"], false],
-                0.72,
-                0.45,
+                0.82,
+                0.62,
               ],
             ],
           },
@@ -1317,6 +1326,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
           filter: [
             "any",
             ["==", ["geometry-type"], "Polygon"],
+            ["==", ["geometry-type"], "MultiPolygon"],
             ["==", ["geometry-type"], "LineString"],
           ],
           paint: {
@@ -1328,40 +1338,68 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
               "entrance",
               MAP_GOLD,
               "road",
-              "#444444",
+              "#5a554c",
+              "residential_lot",
+              "#1e4332",
+              "commercial_lot",
+              "#7a4e1c",
+              "green",
+              "#3d6b30",
+              "drainage_reservation",
+              "#2f5570",
               MAP_NAVY,
             ],
             "line-width": [
               "case",
               ["==", ["get", "kind"], "parent"],
-              2.5,
-              ["==", ["get", "kind"], "entrance"],
               3,
-              1.25,
+              ["==", ["get", "kind"], "entrance"],
+              3.5,
+              ["==", ["get", "kind"], "road"],
+              2.25,
+              1.35,
             ],
-            "line-opacity": 0.95,
+            "line-opacity": 0.98,
           },
         });
         map.addLayer({
           id: SUBDIVIDE_CONCEPT_LABEL_ID,
           type: "symbol",
           source: SUBDIVIDE_CONCEPT_SOURCE_ID,
+          minzoom: 13,
           filter: [
             "all",
-            ["==", ["geometry-type"], "Polygon"],
-            ["!=", ["get", "kind"], "parent"],
+            [
+              "any",
+              ["==", ["geometry-type"], "Polygon"],
+              ["==", ["geometry-type"], "MultiPolygon"],
+            ],
+            [
+              "in",
+              ["get", "kind"],
+              [
+                "literal",
+                [
+                  "residential_lot",
+                  "commercial_lot",
+                  "green",
+                  "drainage_reservation",
+                ],
+              ],
+            ],
           ],
           layout: {
-            "text-field": ["get", "id"],
+            "text-field": ["get", "label"],
             "text-size": 11,
             "text-font": ["Open Sans Bold", "Arial Unicode MS Bold"],
             "text-optional": true,
             "text-allow-overlap": false,
+            "text-padding": 2,
           },
           paint: {
             "text-color": MAP_NAVY,
-            "text-halo-color": MAP_PAPER,
-            "text-halo-width": 1.2,
+            "text-halo-color": "#f4f1ea",
+            "text-halo-width": 1.4,
           },
         });
         map.addLayer({
@@ -1370,7 +1408,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
           source: SUBDIVIDE_CONCEPT_SOURCE_ID,
           filter: ["==", ["geometry-type"], "Point"],
           paint: {
-            "circle-radius": 5,
+            "circle-radius": 6,
             "circle-color": MAP_GOLD,
             "circle-stroke-width": 1.5,
             "circle-stroke-color": MAP_NAVY,
@@ -2454,18 +2492,61 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         conceptSrc.setData(EMPTY_FC);
       }
 
+      // Keep concept layers on top of CAD / selection chrome.
+      for (const id of [
+        SUBDIVIDE_CONCEPT_FILL_ID,
+        SUBDIVIDE_CONCEPT_LINE_ID,
+        SUBDIVIDE_CONCEPT_LABEL_ID,
+        SUBDIVIDE_CONCEPT_POINT_ID,
+        SUBDIVIDE_FRONTAGE_LINE_ID,
+        SUBDIVIDE_FRONTAGE_POINT_ID,
+      ]) {
+        if (map.getLayer(id)) {
+          map.setLayoutProperty(id, "visibility", "visible");
+          try {
+            map.moveLayer(id);
+          } catch {
+            /* layer may already be topmost */
+          }
+        }
+      }
+
       if (map.getLayer(SUBDIVIDE_CONCEPT_FILL_ID)) {
+        const baseOp =
+          subdividePresentation === "concept"
+            ? Math.min(0.92, subdivideOverlayOpacity + 0.12)
+            : subdivideOverlayOpacity;
         map.setPaintProperty(SUBDIVIDE_CONCEPT_FILL_ID, "fill-opacity", [
           "case",
           ["==", ["get", "kind"], "parent"],
-          0.04,
+          0.06,
+          ["==", ["get", "kind"], "road"],
+          Math.min(0.95, baseOp + 0.2),
           [
             "case",
             ["boolean", ["get", "highlighted"], false],
-            Math.min(0.9, subdivideOverlayOpacity + 0.2),
-            subdivideOverlayOpacity,
+            Math.min(0.95, baseOp + 0.22),
+            baseOp,
           ],
         ]);
+      }
+
+      // Concept presentation: mute imagery / street rasters under the plan.
+      try {
+        const style = map.getStyle();
+        for (const layer of style?.layers ?? []) {
+          if (!layer?.id || layer.id.startsWith("shi-")) continue;
+          if (layer.type !== "raster") continue;
+          const muted =
+            tool === "subdivide" &&
+            subdivideConcept != null &&
+            subdividePresentation === "concept"
+              ? 0.28
+              : 1;
+          map.setPaintProperty(layer.id, "raster-opacity", muted);
+        }
+      } catch {
+        /* style may be mid-swap */
       }
 
       const draftFeatures: FeatureCollection["features"] = [];
@@ -2663,7 +2744,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       setSubdivideGoal("residential");
       setSubdivideCommercial(DEFAULT_SUBDIVIDE_COMMERCIAL);
       setSubdividePriorities(DEFAULT_SUBDIVIDE_PRIORITIES);
-      setSubdividePresentation("overview");
+      setSubdividePresentation("satellite");
       setSubdivideOverlayOpacity(0.55);
       onSubdivideSectionChangeRef.current?.("land");
       onSubdivideMapActionChangeRef.current?.(null);
@@ -2745,6 +2826,43 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       };
     }
 
+    function fitSubdivideConceptOnce(
+      features: SubdivideConceptBundle["alternatives"][number]["features"],
+    ) {
+      const map = mapRef.current;
+      if (!map || !features.length) return;
+      try {
+        const bounds = new maplibregl.LngLatBounds();
+        const walk = (coords: unknown): void => {
+          if (!Array.isArray(coords)) return;
+          if (
+            typeof coords[0] === "number" &&
+            typeof coords[1] === "number"
+          ) {
+            bounds.extend([coords[0] as number, coords[1] as number]);
+            return;
+          }
+          for (const c of coords) walk(c);
+        };
+        for (const f of features) {
+          if (f.properties.kind === "parent" || f.geometry.type !== "Point") {
+            walk(f.geometry.coordinates);
+          }
+        }
+        if (bounds.isEmpty()) return;
+        map.fitBounds(bounds, {
+          // Extra bottom pad so the compact results sheet does not cover lots.
+          padding: { top: 72, left: 36, right: 36, bottom: 220 },
+          maxZoom: 17,
+          duration: 650,
+          pitch: Math.min(map.getPitch(), 35),
+          bearing: map.getBearing(),
+        });
+      } catch {
+        /* ignore camera fit errors */
+      }
+    }
+
     function handleSubdivideGenerate() {
       const result = generateSubdivideConcepts({
         parcels: subdivideParcels.map((p) => ({
@@ -2770,10 +2888,59 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       setSubdivideConceptError(null);
       setSubdivideConcept(result);
       setSubdivideConceptFingerprint(subdivideConceptInputFingerprint());
-      setSubdivideActiveAltId(result.alternatives[0]?.id ?? null);
+      const firstAlt = result.alternatives[0];
+      setSubdivideActiveAltId(firstAlt?.id ?? null);
       setSubdivideHighlightId(null);
-      setSubdividePresentation("overview");
+      setSubdividePresentation("satellite");
       onSubdivideSectionChangeRef.current?.("results");
+      // Collapse sheet + show layout immediately (map stays interactive).
+      onSubdivideMapActionChangeRef.current?.("edit");
+      if (firstAlt) fitSubdivideConceptOnce(firstAlt.features);
+    }
+
+    function handleSubdivideSaveConcept() {
+      const altId =
+        subdivideActiveAltId ?? subdivideConcept?.alternatives[0]?.id ?? null;
+      if (!subdivideConcept || !subdivideTopology?.combinedCalculatedAcres) {
+        return;
+      }
+      const ok = saveSubdivideConceptDraft({
+        parcelKeys: subdivideParcels.map((p) => p.key),
+        parentAcres: subdivideTopology.combinedCalculatedAcres,
+        bundle: subdivideConcept,
+        activeAltId: altId,
+        savedAt: new Date().toISOString(),
+      });
+      setSubdivideConceptError(
+        ok
+          ? null
+          : "Could not save concept draft in this browser.",
+      );
+      if (ok) setDrawWarn("Concept saved on this device");
+    }
+
+    function handleSubdivideLoadDraft() {
+      const draft = loadSubdivideConceptDraft(
+        subdivideParcels.map((p) => p.key),
+      );
+      if (!draft) {
+        setSubdivideConceptError(
+          "No saved concept for this selection on this device.",
+        );
+        return;
+      }
+      setSubdivideConcept(draft.bundle);
+      setSubdivideConceptFingerprint(subdivideConceptInputFingerprint());
+      setSubdivideActiveAltId(
+        draft.activeAltId ?? draft.bundle.alternatives[0]?.id ?? null,
+      );
+      setSubdividePresentation("satellite");
+      onSubdivideSectionChangeRef.current?.("results");
+      onSubdivideMapActionChangeRef.current?.("edit");
+      const alt =
+        draft.bundle.alternatives.find((a) => a.id === draft.activeAltId) ??
+        draft.bundle.alternatives[0];
+      if (alt) fitSubdivideConceptOnce(alt.features);
     }
 
     subdivideFrontageClickRef.current = (pt) => {
@@ -3191,6 +3358,8 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         highlightId: subdivideHighlightId,
         onHighlightChange: applyHighlight,
         onGenerate: handleSubdivideGenerate,
+        onSaveConcept: handleSubdivideSaveConcept,
+        onLoadSavedConcept: handleSubdivideLoadDraft,
         onClearConcept: () => {
           setSubdivideConcept(null);
           setSubdivideConceptError(null);

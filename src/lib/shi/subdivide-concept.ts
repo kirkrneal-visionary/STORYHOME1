@@ -1,18 +1,12 @@
 /**
- * Stage 4–5 Subdivide concept allocator (concept_alloc_v1).
+ * Subdivide concept bundle — layout_v1 coordinated geometry + hydro honesty.
  *
- * Deterministic land-use sketch from parent geometry + user goals/priorities.
- * Stage 5 wires 3DEP terrain, TxDOT mapped frontage, and NRCS CN hydro status
- * into drainage/results honesty — still does NOT claim county compliance,
- * legal access, or pond volumes from acreage×slope.
+ * Generates editable GeoJSON (roads, lots, green, drainage) inside the parent.
+ * Does NOT claim county compliance, legal access, or pond volumes from acreage×slope.
  * Label: "Development concept — estimated acreage."
  */
 
-import {
-  pointInPolygon,
-  polygonAreaSqMeters,
-  type LatLng,
-} from "@/lib/geo";
+import { type LatLng } from "@/lib/geo";
 import {
   SUBDIVIDE_CONCEPT_LABEL,
   type SubdivideHonestyTag,
@@ -25,17 +19,15 @@ import {
   evaluateSubdivideHydro,
   type SubdivideHydroResult,
 } from "@/lib/shi/subdivide-hydro";
+import {
+  SUBDIVIDE_LAYOUT_ENGINE,
+  buildLayoutFeatures,
+  type LayoutRingSet,
+} from "@/lib/shi/subdivide-layout";
 
-export const SUBDIVIDE_CONCEPT_ENGINE = "concept_alloc_v1" as const;
+export const SUBDIVIDE_CONCEPT_ENGINE = SUBDIVIDE_LAYOUT_ENGINE;
 
-const SQ_M_PER_ACRE = 4046.8564224;
-const FT_PER_DEG_LAT = 364000; // approx
-const METERS_PER_DEG_LAT = 111_320;
-
-export type SubdivideDevGoal =
-  | "residential"
-  | "commercial"
-  | "mixed";
+export type SubdivideDevGoal = "residential" | "commercial" | "mixed";
 
 export type SubdivideCommercialAllocMode = "acres" | "percent" | "frontage";
 
@@ -56,11 +48,8 @@ export const DEFAULT_SUBDIVIDE_PRIORITIES: SubdividePriorities = {
 
 export type SubdivideCommercialAllocation = {
   mode: SubdivideCommercialAllocMode;
-  /** Absolute acres when mode=acres */
   acres: number;
-  /** 0–100 when mode=percent */
   percent: number;
-  /** Mapped frontage segment (≠ legal access) */
   frontage: {
     a: { lng: number; lat: number };
     b: { lng: number; lat: number };
@@ -74,7 +63,8 @@ export const DEFAULT_SUBDIVIDE_COMMERCIAL: SubdivideCommercialAllocation = {
   frontage: null,
 };
 
-export type SubdivideConceptPresentation = "overview" | "lots" | "constraints";
+/** Satellite = layout over imagery; Concept = layout with muted basemap. */
+export type SubdivideConceptPresentation = "satellite" | "concept";
 
 export type SubdivideConceptKind =
   | "parent"
@@ -114,7 +104,6 @@ export type SubdivideTerrainContext = {
   maxFt: number;
   meanFt: number;
   aspectSummary: string;
-  /** Explicit: MapLibre relief exaggeration is never an input. */
   visualExaggerationUsed: false;
 };
 
@@ -141,7 +130,6 @@ export type SubdivideHydroSiteInputs = {
   atlasAriYr?: number;
   atlasDuration?: string;
   atlasHonesty: SubdivideHonestyTag | null;
-  /** Explicit 0 = no offsite; null = unknown. */
   offsiteAcres: number | null;
   cnOverride?: number | null;
 };
@@ -201,8 +189,6 @@ export type SubdivideConceptParcelInput = {
   geometry: SubdivideParcelGeometry;
 };
 
-type RingSet = LatLng[][];
-
 function ringToLatLng(ring: number[][]): LatLng[] {
   const pts: LatLng[] = [];
   for (const c of ring) {
@@ -214,8 +200,8 @@ function ringToLatLng(ring: number[][]): LatLng[] {
   }
   if (
     pts.length > 1 &&
-    pts[0].lat === pts[pts.length - 1].lat &&
-    pts[0].lng === pts[pts.length - 1].lng
+    pts[0]!.lat === pts[pts.length - 1]!.lat &&
+    pts[0]!.lng === pts[pts.length - 1]!.lng
   ) {
     pts.pop();
   }
@@ -233,231 +219,6 @@ function exteriorRings(geom: SubdivideParcelGeometry): LatLng[][] {
     if (ring) out.push(ringToLatLng(ring));
   }
   return out;
-}
-
-function closeRing(ring: LatLng[]): number[][] {
-  const coords = ring.map((p) => [p.lng, p.lat] as number[]);
-  if (coords.length === 0) return coords;
-  const first = coords[0];
-  const last = coords[coords.length - 1];
-  if (first[0] !== last[0] || first[1] !== last[1]) {
-    coords.push([first[0], first[1]]);
-  }
-  return coords;
-}
-
-function pointInAny(rings: RingSet, p: LatLng): boolean {
-  return rings.some((r) => r.length >= 3 && pointInPolygon(p, r));
-}
-
-function bboxOf(rings: RingSet): {
-  minLng: number;
-  maxLng: number;
-  minLat: number;
-  maxLat: number;
-  midLat: number;
-} | null {
-  let minLng = Infinity;
-  let maxLng = -Infinity;
-  let minLat = Infinity;
-  let maxLat = -Infinity;
-  let n = 0;
-  for (const ring of rings) {
-    for (const p of ring) {
-      minLng = Math.min(minLng, p.lng);
-      maxLng = Math.max(maxLng, p.lng);
-      minLat = Math.min(minLat, p.lat);
-      maxLat = Math.max(maxLat, p.lat);
-      n++;
-    }
-  }
-  if (!n || !Number.isFinite(minLng)) return null;
-  return {
-    minLng,
-    maxLng,
-    minLat,
-    maxLat,
-    midLat: (minLat + maxLat) / 2,
-  };
-}
-
-function metersPerDegLng(lat: number): number {
-  return METERS_PER_DEG_LAT * Math.cos((lat * Math.PI) / 180);
-}
-
-function longestEdge(rings: RingSet): {
-  a: LatLng;
-  b: LatLng;
-  lengthM: number;
-} | null {
-  let best: { a: LatLng; b: LatLng; lengthM: number } | null = null;
-  for (const ring of rings) {
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i];
-      const b = ring[(i + 1) % ring.length];
-      const midLat = (a.lat + b.lat) / 2;
-      const dx = (b.lng - a.lng) * metersPerDegLng(midLat);
-      const dy = (b.lat - a.lat) * METERS_PER_DEG_LAT;
-      const lengthM = Math.hypot(dx, dy);
-      if (!best || lengthM > best.lengthM) best = { a, b, lengthM };
-    }
-  }
-  return best;
-}
-
-function distPointToSegmentM(
-  p: LatLng,
-  a: LatLng,
-  b: LatLng,
-): number {
-  const midLat = (a.lat + b.lat + p.lat) / 3;
-  const mx = metersPerDegLng(midLat);
-  const ax = a.lng * mx;
-  const ay = a.lat * METERS_PER_DEG_LAT;
-  const bx = b.lng * mx;
-  const by = b.lat * METERS_PER_DEG_LAT;
-  const px = p.lng * mx;
-  const py = p.lat * METERS_PER_DEG_LAT;
-  const abx = bx - ax;
-  const aby = by - ay;
-  const apx = px - ax;
-  const apy = py - ay;
-  const ab2 = abx * abx + aby * aby;
-  if (ab2 < 1e-6) return Math.hypot(apx, apy);
-  let t = (apx * abx + apy * aby) / ab2;
-  t = Math.max(0, Math.min(1, t));
-  return Math.hypot(px - (ax + t * abx), py - (ay + t * aby));
-}
-
-function rectPolygon(
-  minLng: number,
-  minLat: number,
-  maxLng: number,
-  maxLat: number,
-): { type: "Polygon"; coordinates: number[][][] } {
-  return {
-    type: "Polygon",
-    coordinates: [
-      [
-        [minLng, minLat],
-        [maxLng, minLat],
-        [maxLng, maxLat],
-        [minLng, maxLat],
-        [minLng, minLat],
-      ],
-    ],
-  };
-}
-
-function acresOfRect(
-  minLng: number,
-  minLat: number,
-  maxLng: number,
-  maxLat: number,
-): number {
-  return (
-    polygonAreaSqMeters([
-      { lng: minLng, lat: minLat },
-      { lng: maxLng, lat: minLat },
-      { lng: maxLng, lat: maxLat },
-      { lng: minLng, lat: maxLat },
-    ]) / SQ_M_PER_ACRE
-  );
-}
-
-type Cell = {
-  i: number;
-  j: number;
-  minLng: number;
-  maxLng: number;
-  minLat: number;
-  maxLat: number;
-  cx: number;
-  cy: number;
-  acres: number;
-  frontageDistM: number;
-  /** Normalized 0–1 southness fallback when 3DEP aspect unavailable */
-  southness: number;
-  /** Higher = preferred drainage cell (downhill bias from 3DEP aspect or south) */
-  downhillness: number;
-  use: "empty" | "commercial" | "residential" | "green" | "drainage" | "road";
-};
-
-/** Unit downhill vector from 3DEP aspect label (Calculated aspect summary). */
-export function aspectToDownhillUnit(
-  aspectSummary: string | null | undefined,
-): { dLng: number; dLat: number } {
-  const a = (aspectSummary ?? "south").toLowerCase();
-  // Longest tokens first so "southeast" does not match "east".
-  const ordered: Array<[string, { dLng: number; dLat: number }]> = [
-    ["northeast", { dLng: 0.707, dLat: 0.707 }],
-    ["northwest", { dLng: -0.707, dLat: 0.707 }],
-    ["southeast", { dLng: 0.707, dLat: -0.707 }],
-    ["southwest", { dLng: -0.707, dLat: -0.707 }],
-    ["north", { dLng: 0, dLat: 1 }],
-    ["south", { dLng: 0, dLat: -1 }],
-    ["east", { dLng: 1, dLat: 0 }],
-    ["west", { dLng: -1, dLat: 0 }],
-  ];
-  for (const [k, v] of ordered) {
-    if (a.includes(k)) return v;
-  }
-  return { dLng: 0, dLat: -1 };
-}
-
-function resolveCommercialAcres(
-  parentAcres: number,
-  goal: SubdivideDevGoal,
-  commercial: SubdivideCommercialAllocation,
-): number {
-  if (goal === "residential") return 0;
-  if (goal === "commercial") {
-    // Leave room for road/green/drainage reservations
-    return parentAcres * 0.75;
-  }
-  if (commercial.mode === "acres") {
-    return Math.max(0, Math.min(commercial.acres, parentAcres * 0.8));
-  }
-  if (commercial.mode === "percent") {
-    const pct = Math.max(0, Math.min(100, commercial.percent)) / 100;
-    return parentAcres * pct;
-  }
-  // frontage mode — acreage still needed; depth follows segment; default 15%
-  if (commercial.acres > 0) {
-    return Math.max(0, Math.min(commercial.acres, parentAcres * 0.8));
-  }
-  return parentAcres * 0.15;
-}
-
-function greenFraction(priorities: SubdividePriorities): number {
-  let g = 0.08;
-  if (priorities.moreGreen) g += 0.1;
-  if (priorities.moreLots) g -= 0.04;
-  return Math.max(0.04, Math.min(0.28, g));
-}
-
-function drainageFraction(priorities: SubdividePriorities): number {
-  // Preliminary reservation only — not hydro-sized
-  let d = 0.05;
-  if (priorities.followTerrain) d += 0.02;
-  if (priorities.moreLots) d -= 0.01;
-  return Math.max(0.03, Math.min(0.12, d));
-}
-
-function roadFraction(priorities: SubdividePriorities): number {
-  let r = 0.1;
-  if (priorities.lessRoad) r -= 0.04;
-  if (priorities.moreLots) r += 0.02;
-  return Math.max(0.04, Math.min(0.16, r));
-}
-
-function effectiveTargetAcres(
-  lotGoals: SubdivideLotGoals,
-  priorities: SubdividePriorities,
-): number {
-  let t = lotGoals.targetAcres;
-  if (priorities.moreLots) t = Math.max(lotGoals.minAcres, t * 0.75);
-  return Math.max(lotGoals.minAcres, t);
 }
 
 function buildParentFeatures(
@@ -480,171 +241,25 @@ function buildParentFeatures(
   }));
 }
 
-function summarize(
-  cells: Cell[],
-  parentAcres: number,
-  parentHonesty: SubdivideHonestyTag,
-  frontageLengthM: number | null,
-  rowWidthFt: number,
-  hydro: SubdivideHydroResult | null,
-  terrain: SubdivideTerrainContext | null,
-  roads: SubdivideRoadsContext | null,
-): SubdivideConceptSummary {
-  const by = (u: Cell["use"]) => cells.filter((c) => c.use === u);
-  const sum = (arr: Cell[]) => arr.reduce((s, c) => s + c.acres, 0);
-  const res = by("residential");
-  const com = by("commercial");
-  const road = by("road");
-  const green = by("green");
-  const drain = by("drainage");
-  const allocated = sum(res) + sum(com) + sum(road) + sum(green) + sum(drain);
-  const resAcres = res.map((c) => c.acres);
-  const roadAcres = sum(road);
-  // Approximate centerline length from ROW acres / width
-  const rowWidthM = rowWidthFt * 0.3048;
-  const roadLengthM =
-    rowWidthM > 0 ? (roadAcres * SQ_M_PER_ACRE) / rowWidthM : 0;
-
-  return {
-    parentAcres,
-    parentHonesty,
-    residentialLotCount: res.length,
-    residentialAcres: sum(res),
-    residentialMinAcres: resAcres.length ? Math.min(...resAcres) : null,
-    residentialAvgAcres: resAcres.length
-      ? resAcres.reduce((a, b) => a + b, 0) / resAcres.length
-      : null,
-    residentialMaxAcres: resAcres.length ? Math.max(...resAcres) : null,
-    commercialLotCount: com.length,
-    commercialAcres: sum(com),
-    roadLengthFt: roadLengthM * 3.28084,
-    roadRowAcres: roadAcres,
-    greenAcres: sum(green),
-    drainageReserveAcres: sum(drain),
-    drainageStatus:
-      hydro?.status ??
-      "Preliminary drainage reservation — hydro inputs incomplete; not a sized pond.",
-    drainageHonesty: hydro?.honesty ?? "Unresolved",
-    runoffDepthIn: hydro?.runoffDepthIn ?? null,
-    hydroEngine: hydro?.engine ?? null,
-    terrainMeanSlopePct: terrain?.meanSlopePct ?? null,
-    terrainReliefFt: terrain?.reliefFt ?? null,
-    mappedRoadFrontageFt: roads != null ? roads.totalApproxFrontageFt : null,
-    unallocatedAcres: Math.max(0, parentAcres - allocated),
-    commercialFrontageFt:
-      frontageLengthM != null ? frontageLengthM * 3.28084 : null,
-  };
-}
-
-function cellsToFeatures(
-  cells: Cell[],
-  altId: string,
-  frontage: { a: LatLng; b: LatLng } | null,
-): SubdivideConceptFeature[] {
-  const features: SubdivideConceptFeature[] = [];
-  let rN = 0;
-  let cN = 0;
-  let gN = 0;
-  let dN = 0;
-  let roadN = 0;
-
-  for (const cell of cells) {
-    if (cell.use === "empty") continue;
-    let kind: SubdivideConceptKind;
-    let id: string;
-    let label: string;
-    let honesty: SubdivideHonestyTag = "Calculated";
-
-    if (cell.use === "residential") {
-      rN += 1;
-      kind = "residential_lot";
-      id = `R${rN}`;
-      label = `R${rN}`;
-    } else if (cell.use === "commercial") {
-      cN += 1;
-      kind = "commercial_lot";
-      id = `C${cN}`;
-      label = `C${cN}`;
-    } else if (cell.use === "green") {
-      gN += 1;
-      kind = "green";
-      id = `G${gN}`;
-      label = "Green space";
-      honesty = "Assumption";
-    } else if (cell.use === "drainage") {
-      dN += 1;
-      kind = "drainage_reservation";
-      id = `D${dN}`;
-      label = "Drainage reservation";
-      honesty = "Unresolved";
-    } else {
-      roadN += 1;
-      kind = "road";
-      id = `RD${roadN}`;
-      label = "Proposed ROW";
-      honesty = "Assumption";
-    }
-
-    features.push({
-      type: "Feature",
-      geometry: rectPolygon(
-        cell.minLng,
-        cell.minLat,
-        cell.maxLng,
-        cell.maxLat,
-      ),
-      properties: {
-        kind,
-        id,
-        label: `${label} · ${cell.acres.toFixed(2)} ac`,
-        acres: Number(cell.acres.toFixed(4)),
-        honesty,
-        altId,
-      },
-    });
+/** Unit downhill vector from 3DEP aspect label (Calculated aspect summary). */
+export function aspectToDownhillUnit(
+  aspectSummary: string | null | undefined,
+): { dLng: number; dLat: number } {
+  const a = (aspectSummary ?? "south").toLowerCase();
+  const ordered: Array<[string, { dLng: number; dLat: number }]> = [
+    ["northeast", { dLng: 0.707, dLat: 0.707 }],
+    ["northwest", { dLng: -0.707, dLat: 0.707 }],
+    ["southeast", { dLng: 0.707, dLat: -0.707 }],
+    ["southwest", { dLng: -0.707, dLat: -0.707 }],
+    ["north", { dLng: 0, dLat: 1 }],
+    ["south", { dLng: 0, dLat: -1 }],
+    ["east", { dLng: 1, dLat: 0 }],
+    ["west", { dLng: -1, dLat: 0 }],
+  ];
+  for (const [k, v] of ordered) {
+    if (a.includes(k)) return v;
   }
-
-  if (frontage) {
-    features.push({
-      type: "Feature",
-      geometry: {
-        type: "LineString",
-        coordinates: [
-          [frontage.a.lng, frontage.a.lat],
-          [frontage.b.lng, frontage.b.lat],
-        ],
-      },
-      properties: {
-        kind: "entrance",
-        id: "frontage-mapped",
-        label: "Mapped frontage (≠ legal access)",
-        acres: 0,
-        honesty: "Observed",
-        altId,
-      },
-    });
-    const mid = {
-      lng: (frontage.a.lng + frontage.b.lng) / 2,
-      lat: (frontage.a.lat + frontage.b.lat) / 2,
-    };
-    features.push({
-      type: "Feature",
-      geometry: {
-        type: "Point",
-        coordinates: [mid.lng, mid.lat],
-      },
-      properties: {
-        kind: "entrance",
-        id: "entrance-proposed",
-        label: "Proposed entrance (not verified)",
-        acres: 0,
-        honesty: "Assumption",
-        altId,
-      },
-    });
-  }
-
-  return features;
+  return { dLng: 0, dLat: -1 };
 }
 
 function buildExplanation(
@@ -669,22 +284,22 @@ function buildExplanation(
           ? `to meet the ${commercial.acres} ac commercial target`
           : `to meet the ${commercial.percent}% commercial share`;
     lines.push(
-      `Commercial: ${summary.commercialLotCount} sketch lot(s), ${summary.commercialAcres.toFixed(2)} ac ${how}.`,
+      `Commercial: ${summary.commercialLotCount} lot(s), ${summary.commercialAcres.toFixed(2)} ac ${how}.`,
     );
   } else if (goal === "residential") {
     lines.push("No commercial allocation — residential goal.");
   }
   if (summary.residentialLotCount > 0) {
     lines.push(
-      `Residential: ${summary.residentialLotCount} sketch lot(s), ${summary.residentialAcres.toFixed(2)} ac total (avg ${summary.residentialAvgAcres?.toFixed(2) ?? "—"} ac).`,
+      `Residential: ${summary.residentialLotCount} lot(s), ${summary.residentialAcres.toFixed(2)} ac total (avg ${summary.residentialAvgAcres?.toFixed(2) ?? "—"} ac) — each lot is a map polygon.`,
     );
   } else {
     lines.push(
-      "Residential: no lots fit after reservations — target/min lot or commercial share may be too large.",
+      "Residential: no lots fit after roads and reservations — try a smaller target lot or less green.",
     );
   }
   lines.push(
-    `Roads: ~${Math.round(summary.roadLengthFt).toLocaleString()} ft proposed ROW sketch (${summary.roadRowAcres.toFixed(2)} ac) — width is a planning Assumption, not a county acceptance.`,
+    `Roads: ~${Math.round(summary.roadLengthFt).toLocaleString()} ft from road centerlines (${summary.roadRowAcres.toFixed(2)} ac ROW) — width is a planning Assumption.`,
   );
   if (roads && roads.roads.length > 0) {
     const names = roads.roads
@@ -714,106 +329,32 @@ function buildExplanation(
   if (priorities.followTerrain) {
     lines.push(
       terrain
-        ? `Follow-terrain priority biased drainage toward the ${terrain.aspectSummary} downhill side of the parent (3DEP aspect proxy — full DEM flow-path network not applied).`
-        : "Follow-terrain priority biased the drainage reservation toward the southern side of the parent bbox (proxy only — 3DEP aspect unavailable).",
+        ? `Follow-terrain priority nudged the road tip toward the ${terrain.aspectSummary} downhill side.`
+        : "Follow-terrain priority used a downhill proxy (3DEP aspect unavailable).",
     );
   }
   if (priorities.lessRoad) {
-    lines.push("Less-road priority reduced the ROW sketch fraction.");
+    lines.push("Less-road priority shortened the spine and reduced cross streets.");
   }
   if (priorities.moreLots) {
     lines.push(
-      "More-lots priority reduced effective target lot size and green/drainage fractions.",
+      "More-lots priority reduced effective target lot size and added cross streets.",
     );
   }
   if (summary.unallocatedAcres > 0.05) {
     lines.push(
-      `Unallocated / edge remainder: ${summary.unallocatedAcres.toFixed(2)} ac (grid cells outside centroid-in-parent filter or leftover).`,
+      `Unallocated remainder: ${summary.unallocatedAcres.toFixed(2)} ac (edges, setbacks, and space between lots).`,
     );
   }
   return lines;
 }
 
-function allocateCells(
-  cells: Cell[],
-  goal: SubdivideDevGoal,
-  commercialAcresTarget: number,
-  greenAcresTarget: number,
-  drainageAcresTarget: number,
-  roadAcresTarget: number,
-  minLotAcres: number,
-): void {
-  const sortedByFrontage = [...cells].sort(
-    (a, b) => a.frontageDistM - b.frontageDistM,
-  );
-  const sortedByDownhill = [...cells].sort(
-    (a, b) =>
-      b.downhillness - a.downhillness || b.frontageDistM - a.frontageDistM,
-  );
-  const sortedByInterior = [...cells].sort(
-    (a, b) => b.frontageDistM - a.frontageDistM,
-  );
-
-  const take = (
-    ordered: Cell[],
-    targetAcres: number,
-    use: Cell["use"],
-  ) => {
-    let got = 0;
-    for (const c of ordered) {
-      if (got >= targetAcres) break;
-      if (c.use !== "empty") continue;
-      c.use = use;
-      got += c.acres;
-    }
-  };
-
-  if (goal === "commercial") {
-    take(sortedByFrontage, commercialAcresTarget, "commercial");
-  } else if (goal === "mixed") {
-    take(sortedByFrontage, commercialAcresTarget, "commercial");
-  }
-
-  take(sortedByDownhill, drainageAcresTarget, "drainage");
-  take(sortedByInterior, greenAcresTarget, "green");
-
-  // Road spine: cells near median frontage distance band
-  if (cells.length) {
-    const dists = cells.map((c) => c.frontageDistM).sort((a, b) => a - b);
-    const median = dists[Math.floor(dists.length / 2)] ?? 0;
-    const roadOrdered = [...cells].sort(
-      (a, b) =>
-        Math.abs(a.frontageDistM - median) - Math.abs(b.frontageDistM - median),
-    );
-    take(roadOrdered, roadAcresTarget, "road");
-  }
-
-  // Remainder → residential if goal allows and cell meets min
-  if (goal !== "commercial") {
-    for (const c of cells) {
-      if (c.use !== "empty") continue;
-      if (c.acres + 1e-6 >= minLotAcres * 0.85) {
-        c.use = "residential";
-      }
-    }
-  } else {
-    // Commercial-only: leftover near frontage also commercial if large enough
-    for (const c of sortedByFrontage) {
-      if (c.use !== "empty") continue;
-      if (c.acres >= minLotAcres * 0.5) c.use = "commercial";
-    }
-  }
-}
-
-/**
- * Build one alternative sketch.
- */
 function buildAlternative(opts: {
   id: string;
   title: string;
   emphasis: string;
   parcels: SubdivideConceptParcelInput[];
-  rings: RingSet;
+  rings: LayoutRingSet;
   parentAcres: number;
   parentHonesty: SubdivideHonestyTag;
   lotGoals: SubdivideLotGoals;
@@ -858,82 +399,21 @@ function buildAlternative(opts: {
     cnOverride: hydroInputs?.cnOverride ?? null,
   });
 
-  const gaps: string[] = [];
-  const assumptions: string[] = [];
-  assumptions.push(
-    `ROW width ${rowWidthFt} ft is a planning Assumption (Polk unincorporated snapshot / user-editable later) — not county road acceptance.`,
-  );
-  assumptions.push(
-    "Sketch cells use centroid-in-parent filter; cell edges may extend past CAD boundary — not a survey or plat.",
-  );
-  assumptions.push(
-    "Mapped frontage and proposed entrances are not verified legal access.",
-  );
+  const layout = buildLayoutFeatures({
+    altId: id,
+    rings,
+    parentAcres,
+    lotGoals,
+    goal,
+    commercial,
+    priorities,
+    rowWidthFt,
+    terrain,
+  });
+
+  const assumptions = [...layout.assumptions];
+  const gaps = [...layout.gaps];
   for (const a of hydro.assumptions) assumptions.push(a);
-
-  const box = bboxOf(rings);
-  if (!box) {
-    return {
-      id,
-      title,
-      priorityEmphasis: emphasis,
-      features: [],
-      summary: {
-        parentAcres,
-        parentHonesty,
-        residentialLotCount: 0,
-        residentialAcres: 0,
-        residentialMinAcres: null,
-        residentialAvgAcres: null,
-        residentialMaxAcres: null,
-        commercialLotCount: 0,
-        commercialAcres: 0,
-        roadLengthFt: 0,
-        roadRowAcres: 0,
-        greenAcres: 0,
-        drainageReserveAcres: 0,
-        drainageStatus: hydro.status,
-        drainageHonesty: hydro.honesty,
-        runoffDepthIn: hydro.runoffDepthIn,
-        hydroEngine: hydro.engine,
-        terrainMeanSlopePct: terrain?.meanSlopePct ?? null,
-        terrainReliefFt: terrain?.reliefFt ?? null,
-        mappedRoadFrontageFt: roads?.totalApproxFrontageFt ?? null,
-        unallocatedAcres: parentAcres,
-        commercialFrontageFt: null,
-      },
-      explanation: ["No usable parent geometry."],
-      gaps: ["Parent geometry missing or invalid."],
-      assumptions,
-    };
-  }
-
-  let frontage = longestEdge(rings);
-  let frontageHonesty: SubdivideHonestyTag = "Assumption";
-  if (
-    commercial.mode === "frontage" &&
-    commercial.frontage &&
-    (goal === "mixed" || goal === "commercial")
-  ) {
-    const a = {
-      lat: commercial.frontage.a.lat,
-      lng: commercial.frontage.a.lng,
-    };
-    const b = {
-      lat: commercial.frontage.b.lat,
-      lng: commercial.frontage.b.lng,
-    };
-    const midLat = (a.lat + b.lat) / 2;
-    const dx = (b.lng - a.lng) * metersPerDegLng(midLat);
-    const dy = (b.lat - a.lat) * METERS_PER_DEG_LAT;
-    frontage = { a, b, lengthM: Math.hypot(dx, dy) };
-    frontageHonesty = "Observed";
-  } else if (goal === "mixed" || goal === "commercial") {
-    assumptions.push(
-      "Commercial frontage uses the longest parent edge (Assumption) — not a driveway permit.",
-    );
-  }
-
   if (roads && roads.roads.length > 0) {
     assumptions.push(roads.note);
   } else if (goal === "mixed" || goal === "commercial") {
@@ -941,105 +421,6 @@ function buildAlternative(opts: {
       "TxDOT/corridor mapped frontage not loaded — commercial road-class suitability Unresolved.",
     );
   }
-
-  if (!frontage) {
-    gaps.push("Could not derive a frontage edge.");
-  }
-
-  const downhill = aspectToDownhillUnit(terrain?.aspectSummary);
-  const lngSpan = box.maxLng - box.minLng || 1;
-  const latSpan = box.maxLat - box.minLat || 1;
-
-  const targetAcres = effectiveTargetAcres(lotGoals, priorities);
-  const mPerLng = metersPerDegLng(box.midLat);
-  // Square-ish cell ≈ target acres
-  const cellSideM = Math.sqrt(Math.max(targetAcres, 0.25) * SQ_M_PER_ACRE);
-  const dLng = cellSideM / mPerLng;
-  const dLat = cellSideM / METERS_PER_DEG_LAT;
-
-  const cells: Cell[] = [];
-  let i = 0;
-  for (let lng = box.minLng; lng < box.maxLng - dLng * 0.25; lng += dLng, i++) {
-    let j = 0;
-    for (
-      let lat = box.minLat;
-      lat < box.maxLat - dLat * 0.25;
-      lat += dLat,
-        j++
-    ) {
-      const minLng = lng;
-      const maxLng = Math.min(lng + dLng, box.maxLng);
-      const minLat = lat;
-      const maxLat = Math.min(lat + dLat, box.maxLat);
-      const cx = (minLng + maxLng) / 2;
-      const cy = (minLat + maxLat) / 2;
-      if (!pointInAny(rings, { lat: cy, lng: cx })) continue;
-      const acres = acresOfRect(minLng, minLat, maxLng, maxLat);
-      if (acres < 0.05) continue;
-      const frontageDistM = frontage
-        ? distPointToSegmentM({ lat: cy, lng: cx }, frontage.a, frontage.b)
-        : 0;
-      const southness =
-        box.maxLat === box.minLat
-          ? 0.5
-          : (box.maxLat - cy) / (box.maxLat - box.minLat);
-      // Normalize cell position in bbox, project onto downhill unit (3DEP aspect).
-      const nx = (cx - box.minLng) / lngSpan;
-      const ny = (cy - box.minLat) / latSpan;
-      const downhillness = terrain
-        ? nx * downhill.dLng + ny * downhill.dLat
-        : southness;
-      cells.push({
-        i,
-        j,
-        minLng,
-        maxLng,
-        minLat,
-        maxLat,
-        cx,
-        cy,
-        acres,
-        frontageDistM,
-        southness,
-        downhillness,
-        use: "empty",
-      });
-    }
-  }
-
-  if (cells.length === 0) {
-    gaps.push("No centroid-in-parent grid cells — tract may be too narrow for target lot.");
-  }
-
-  const commercialAcresTarget = resolveCommercialAcres(
-    parentAcres,
-    goal,
-    commercial,
-  );
-  const greenAcresTarget = parentAcres * greenFraction(priorities);
-  let drainageAcresTarget = parentAcres * drainageFraction(priorities);
-  // Slightly enlarge reservation when CN runoff depth is high — still not pond sizing.
-  if (hydro.runoffDepthReady && hydro.runoffDepthIn != null && hydro.runoffDepthIn >= 3) {
-    drainageAcresTarget = Math.min(
-      parentAcres * 0.14,
-      drainageAcresTarget * 1.15,
-    );
-    assumptions.push(
-      "Drainage reservation fraction nudged up because Calculated NRCS runoff depth ≥ 3 in — still not a sized pond.",
-    );
-  }
-  const roadAcresTarget = parentAcres * roadFraction(priorities);
-
-  allocateCells(
-    cells,
-    goal,
-    commercialAcresTarget,
-    greenAcresTarget,
-    drainageAcresTarget,
-    roadAcresTarget,
-    lotGoals.minAcres,
-  );
-
   if (terrain) {
     assumptions.push(
       "3DEP bare-earth slope/relief/aspect used for planning notes and drainage bias — Mapped elevation, not a survey. Visual exaggeration never enters math.",
@@ -1049,19 +430,9 @@ function buildAlternative(opts: {
         `Mean slope ~${terrain.meanSlopePct.toFixed(1)}% — Polk planning snapshot flags grades >10% as needing County approval (Assumption pack; not Archie approval).`,
       );
     }
-    gaps.push(
-      "Full DEM flow-path / road-grade alignment not applied — aspect-biased drainage cells only.",
-    );
-  } else {
-    gaps.push(
-      "3DEP parcel terrain unavailable — follow-terrain uses southern-bbox proxy only.",
-    );
   }
   gaps.push(
     "No PostGIS exact union — parent acres from Stage 3 topology Combined calculated when available.",
-  );
-  gaps.push(
-    "Jurisdiction setbacks / min frontage not enforced — lot sketch is not a compliance check.",
   );
   for (const u of hydro.unresolved) {
     if (
@@ -1075,28 +446,45 @@ function buildAlternative(opts: {
     }
   }
 
-  void frontageHonesty;
-  void FT_PER_DEG_LAT;
-
-  const summary = summarize(
-    cells,
+  const summary: SubdivideConceptSummary = {
     parentAcres,
     parentHonesty,
-    frontage?.lengthM ?? null,
-    rowWidthFt,
-    hydro,
-    terrain,
-    roads,
-  );
+    residentialLotCount: layout.residentialLotCount,
+    residentialAcres: layout.residentialAcres,
+    residentialMinAcres: layout.residentialMinAcres,
+    residentialAvgAcres: layout.residentialAvgAcres,
+    residentialMaxAcres: layout.residentialMaxAcres,
+    commercialLotCount: layout.commercialLotCount,
+    commercialAcres: layout.commercialAcres,
+    roadLengthFt: layout.roadLengthFt,
+    roadRowAcres: layout.roadRowAcres,
+    greenAcres: layout.greenAcres,
+    drainageReserveAcres: layout.drainageReserveAcres,
+    drainageStatus:
+      hydro.status ??
+      "Preliminary drainage reservation — hydro inputs incomplete; not a sized pond.",
+    drainageHonesty: hydro.honesty ?? "Unresolved",
+    runoffDepthIn: hydro.runoffDepthIn ?? null,
+    hydroEngine: hydro.engine ?? null,
+    terrainMeanSlopePct: terrain?.meanSlopePct ?? null,
+    terrainReliefFt: terrain?.reliefFt ?? null,
+    mappedRoadFrontageFt: roads != null ? roads.totalApproxFrontageFt : null,
+    unallocatedAcres: layout.unallocatedAcres,
+    commercialFrontageFt: layout.commercialFrontageFt,
+  };
 
   const features: SubdivideConceptFeature[] = [
     ...buildParentFeatures(parcels, id, parentAcres, parentHonesty),
-    ...cellsToFeatures(
-      cells,
-      id,
-      frontage ? { a: frontage.a, b: frontage.b } : null,
-    ),
+    ...layout.features,
   ];
+
+  // Totals honesty: lot count must match residential polygons
+  const resPolys = features.filter(
+    (f) => f.properties.kind === "residential_lot",
+  ).length;
+  if (resPolys !== summary.residentialLotCount) {
+    summary.residentialLotCount = resPolys;
+  }
 
   return {
     id,
@@ -1121,22 +509,18 @@ function buildAlternative(opts: {
 
 export type GenerateSubdivideConceptsArgs = {
   parcels: SubdivideConceptParcelInput[];
-  /** Combined calculated acres from topology; required for honest generate */
   parentAcres: number | null;
   parentHonesty: SubdivideHonestyTag;
   lotGoals: SubdivideLotGoals;
   goal: SubdivideDevGoal;
   commercial: SubdivideCommercialAllocation;
   priorities: SubdividePriorities;
-  /** Planning Assumption — default 60 ft */
   rowWidthFt?: number;
-  /** Stage 5 — terrain / TxDOT / hydro site inputs (optional). */
   site?: SubdivideConceptSiteInputs | null;
 };
 
 /**
  * Generate up to three deterministic concept alternatives.
- * Returns null when parent acres are unavailable (overlap Unresolved).
  */
 export function generateSubdivideConcepts(
   args: GenerateSubdivideConceptsArgs,
@@ -1162,13 +546,12 @@ export function generateSubdivideConcepts(
     };
   }
 
-  const rings: RingSet = [];
+  const rings: LayoutRingSet = [];
   for (const p of args.parcels) {
     rings.push(...exteriorRings(p.geometry));
   }
 
   const rowWidthFt = args.rowWidthFt ?? 60;
-
   const basePriorities = { ...args.priorities };
 
   const variants: Array<{
@@ -1207,7 +590,6 @@ export function generateSubdivideConcepts(
     },
   ];
 
-  // If follow-terrain is on, keep it on all alts
   if (basePriorities.followTerrain) {
     for (const v of variants) v.priorities.followTerrain = true;
   }
@@ -1250,36 +632,8 @@ export function conceptFeaturesToGeoJSON(
     properties: SubdivideConceptFeatureProps & { highlighted: boolean };
   }>;
 } {
-  const allow = (kind: SubdivideConceptKind): boolean => {
-    if (presentation === "overview") {
-      return (
-        kind === "parent" ||
-        kind === "residential_lot" ||
-        kind === "commercial_lot" ||
-        kind === "green" ||
-        kind === "drainage_reservation"
-      );
-    }
-    if (presentation === "lots") {
-      return (
-        kind === "parent" ||
-        kind === "residential_lot" ||
-        kind === "commercial_lot" ||
-        kind === "road" ||
-        kind === "green" ||
-        kind === "entrance"
-      );
-    }
-    // constraints
-    return (
-      kind === "parent" ||
-      kind === "drainage_reservation" ||
-      kind === "green" ||
-      kind === "entrance" ||
-      kind === "road"
-    );
-  };
-
+  // Both Satellite and Concept show the full coordinated layout.
+  void presentation;
   const kindHighlight =
     highlightId != null && highlightId.startsWith("kind:")
       ? (highlightId.slice(5) as SubdivideConceptKind)
@@ -1287,19 +641,17 @@ export function conceptFeaturesToGeoJSON(
 
   return {
     type: "FeatureCollection",
-    features: features
-      .filter((f) => allow(f.properties.kind))
-      .map((f) => ({
-        type: "Feature" as const,
-        geometry: f.geometry,
-        properties: {
-          ...f.properties,
-          highlighted:
-            highlightId != null &&
-            (f.properties.id === highlightId ||
-              (kindHighlight != null && f.properties.kind === kindHighlight)),
-        },
-      })),
+    features: features.map((f) => ({
+      type: "Feature" as const,
+      geometry: f.geometry,
+      properties: {
+        ...f.properties,
+        highlighted:
+          highlightId != null &&
+          (f.properties.id === highlightId ||
+            (kindHighlight != null && f.properties.kind === kindHighlight)),
+      },
+    })),
   };
 }
 
@@ -1307,4 +659,45 @@ export function formatConceptAcres(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return "—";
   if (Math.abs(n) >= 100) return n.toFixed(1);
   return n.toFixed(2);
+}
+
+/** localStorage key for browser-local concept drafts (no server table yet). */
+export const SUBDIVIDE_CONCEPT_DRAFT_KEY = "shi-subdivide-concept-draft-v1";
+
+export type SubdivideConceptDraft = {
+  parcelKeys: string[];
+  parentAcres: number;
+  bundle: SubdivideConceptBundle;
+  activeAltId: string | null;
+  savedAt: string;
+};
+
+export function saveSubdivideConceptDraft(
+  draft: SubdivideConceptDraft,
+): boolean {
+  try {
+    if (typeof localStorage === "undefined") return false;
+    localStorage.setItem(SUBDIVIDE_CONCEPT_DRAFT_KEY, JSON.stringify(draft));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadSubdivideConceptDraft(
+  parcelKeys: string[],
+): SubdivideConceptDraft | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(SUBDIVIDE_CONCEPT_DRAFT_KEY);
+    if (!raw) return null;
+    const draft = JSON.parse(raw) as SubdivideConceptDraft;
+    if (!draft?.bundle || !Array.isArray(draft.parcelKeys)) return null;
+    const want = [...parcelKeys].sort().join("|");
+    const got = [...draft.parcelKeys].sort().join("|");
+    if (want !== got) return null;
+    return draft;
+  } catch {
+    return null;
+  }
 }

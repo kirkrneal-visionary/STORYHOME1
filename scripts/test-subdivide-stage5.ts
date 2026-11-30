@@ -22,7 +22,7 @@ import {
   nrcsRunoffDepthIn,
 } from "../src/lib/shi/subdivide-hydro.ts";
 
-assert.equal(SUBDIVIDE_CONCEPT_ENGINE, "concept_alloc_v1");
+assert.equal(SUBDIVIDE_CONCEPT_ENGINE, "layout_v1");
 assert.equal(SUBDIVIDE_HYDRO_ENGINE, "hydro_cn_v1");
 assert.equal(SCS_STORM_DISTRIBUTION.honesty, "Assumption");
 assert.match(SUBDIVIDE_CONCEPT_LABEL, /Development concept/);
