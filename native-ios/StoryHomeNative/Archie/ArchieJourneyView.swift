@@ -24,6 +24,7 @@ struct ArchieJourneyView: View {
       // Keep Research mounted so parcel selection, desk, housing, and terrain
       // sliders survive Market Study / Prospect visits (web session continuity).
       ResearchWorkspaceView(
+        openDrawer: openDrawer,
         onOpenMarketStudy: { nav.archieModule = .marketStudy },
         onOpenProspect: { nav.archieModule = .prospect },
         externalCameraFocus: pendingCamera,

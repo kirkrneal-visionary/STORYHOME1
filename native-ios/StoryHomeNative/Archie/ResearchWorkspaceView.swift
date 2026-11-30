@@ -93,11 +93,12 @@ enum ResearchMapTool: String, CaseIterable, Identifiable {
 struct ResearchWorkspaceView: View {
   @Environment(AuthSessionStore.self) private var auth
   @Environment(AppNavigation.self) private var nav
+  let openDrawer: () -> Void
   var onOpenMarketStudy: () -> Void
   var onOpenProspect: () -> Void
   var externalCameraFocus: ResearchMapView.CameraFocus?
   var externalCameraNonce: Int
-  /// Extra top inset when a parent chrome strip sits above Back/search.
+  /// Extra top inset when a parent chrome strip sits above Back/county.
   var topChromeClearance: CGFloat = 0
 
   @State private var selected: ResearchMapView.ParcelPick?
@@ -106,6 +107,8 @@ struct ResearchWorkspaceView: View {
   @State private var busy = false
   @State private var savedFrameId: String?
   @State private var cameraFocus: ResearchMapView.CameraFocus?
+  /// Session camera applied on map recreate — never overwritten by corridor default.
+  @State private var restoredCamera: ResearchMapView.CameraFocus?
   /// Web `sheetSnap` — overlay desk, not a system `.sheet` (map stays the room).
   @State private var sheetSnap: ResearchSheetSnap = .peek
   @State private var destination: ResearchDestination = .area
@@ -124,11 +127,15 @@ struct ResearchWorkspaceView: View {
   @State private var terrainMeshWired = false
   @State private var locateRequestID = 0
   @State private var styleReloadID = 0
+  @State private var creditsRequestID = 0
   @State private var mapLoadState: ResearchMapLoadState = .loading
   @State private var prospectMsg: String?
   @State private var sheetPresented = false
+  /// Intentional desk open — survives transient drawer/chrome dismiss for hit-testing.
+  @State private var deskWanted = false
   @State private var appliedExternalNonce = 0
   @State private var appliedChromeEpoch = 0
+  @State private var sessionHydrated = false
   @State private var flood: DeskFactDTO?
   @State private var environment: EnvironmentDeskDTO?
   @State private var utilities: UtilitiesFactDTO?
@@ -144,6 +151,7 @@ struct ResearchWorkspaceView: View {
   @State private var distanceUnit: ResearchDistanceUnit = .feet
   @State private var areaUnit: ResearchAreaUnit = .acres
   @State private var drawPolygon: [CLLocationCoordinate2D] = []
+  /// Overflow “Search property” — not the center header path.
   @State private var propertySearchOpen = false
   @State private var propertySearchQuery = ""
   @State private var propertySearchBusy = false
@@ -151,12 +159,29 @@ struct ResearchWorkspaceView: View {
   @State private var propertySearchHits: [PropertySearchHitDTO] = []
   @State private var propertySearchDidRun = false
   @State private var workspaceMenuOpen = false
-  /// Web Research county lock (`AVAILABLE_COUNTIES` / `source`).
-  @State private var countySource: String = LaunchCounty.polk.rawValue
-  /// Back → tap-only 7-county picker (no keyboard).
+  /// Web Research county lock (`AVAILABLE_COUNTIES` / `source`). nil = “Select county”.
+  @State private var countySource: String?
+  /// Center county button → tap-only 7-county picker (no keyboard).
   @State private var countyPickerOpen = false
 
   private let api = StoryHomeAPIClient()
+
+  private var selectedCounty: LaunchCounty? {
+    guard let countySource else { return nil }
+    return LaunchCounty(rawValue: countySource)
+  }
+
+  private var countyHeaderLabel: String {
+    if let selectedCounty { return selectedCounty.name }
+    // First frame before onAppear hydrate — read living session so we don't flash Polk/empty.
+    if !sessionHydrated,
+      let source = nav.researchSession.countySource,
+      let county = LaunchCounty(rawValue: source)
+    {
+      return county.name
+    }
+    return "Select county"
+  }
 
   private var reliefExaggeration: Double {
     1.0 + reliefSlider * (2.2 - 1.0)
@@ -194,13 +219,16 @@ struct ResearchWorkspaceView: View {
         ? deskHeight(for: sheetSnap, viewportH: geo.size.height)
         : 0
       // After MainTabShell full-bleed, geo insets are usually real; still floor with
-      // the window so Back|search clears the island and MAP|TOOLS|DESK clears home.
+      // the window so Back|county clears the island and MAP|TOOLS|DESK clears home.
       let topInset = max(geo.safeAreaInsets.top, systemSafeInsets.top)
       let bottomInset = max(geo.safeAreaInsets.bottom, systemSafeInsets.bottom)
       let topPad = topInset + topChromeClearance + 6
+      // Compass below header row (36pt) + gap — keeps frames/hit targets clear of ⋯.
+      let compassTopMargin = topPad + 36 + 10
       // Desk open: dock rides above Property|Area|Saved|Ask (+ home indicator).
       let bottomPad = max(bottomInset, 12)
         + (sheetPresented ? deskH + 10 : 10)
+      let overlayBlocksMap = countyPickerOpen || propertySearchOpen
       ZStack(alignment: .bottom) {
         ResearchMapView(
           onParcelPicked: { pick in
@@ -209,12 +237,19 @@ struct ResearchWorkspaceView: View {
             propertyDetail = nil
             chromePanel = nil
             countyPickerOpen = false
+            propertySearchOpen = false
+            deskWanted = true
             sheetPresented = true
             // Web sheetSnapAfterSelect(sheet): collapsed → peek; else keep map.
             if sheetSnap == .collapsed { sheetSnap = .peek }
+            persistSession()
             Task { await loadProperty(pick) }
           },
           cameraFocus: cameraFocus,
+          // Prefer local restore; fall back to AppNavigation session so makeUIView
+          // never paints corridor default over a living session (onAppear is too late).
+          restoredCamera: restoredCamera
+            ?? (sessionHydrated ? nil : nav.researchSession.camera),
           selectedPropId: selected?.propId,
           basemap: basemap,
           showParcels: showParcels,
@@ -223,12 +258,19 @@ struct ResearchWorkspaceView: View {
           viewHeight: viewHeight,
           locateRequestID: locateRequestID,
           styleReloadID: styleReloadID,
-          mapInteractionsEnabled: nav.drawerProgress < 0.05 && !countyPickerOpen,
+          creditsRequestID: creditsRequestID,
+          compassTopMargin: compassTopMargin,
+          compassTrailingMargin: 12,
+          mapInteractionsEnabled: nav.drawerProgress < 0.05 && !overlayBlocksMap,
           activeTool: selectedTool,
           measurePoints: measurePoints,
           drawPolygon: drawPolygon,
           onLoadStateChange: { mapLoadState = $0 },
           onTerrainMeshChange: { terrainMeshWired = $0 },
+          onCameraIdle: { focus in
+            restoredCamera = focus
+            persistSession(camera: focus)
+          },
           onMeasureTap: { coord in
             // Append only — never fitBounds / camera-follow on measure vertices.
             measurePoints.append(coord)
@@ -236,14 +278,17 @@ struct ResearchWorkspaceView: View {
             if measurePoints.count >= 1 {
               toolNote = "Tap next point · undo/redo · X clears"
             }
+            persistSession()
           },
           onDrawPolygonSealed: { points in
             drawPolygon = points
             toolNote = "Market Frame ready — Save as Market Study uses this drawing."
             destination = .area
+            deskWanted = true
             sheetPresented = true
             // Web sheetSnapAfterDraw(sheet) → peek so land stays on screen.
             sheetSnap = .peek
+            persistSession()
           },
           onDrawInProgress: { points in
             if points.isEmpty { return }
@@ -251,8 +296,9 @@ struct ResearchWorkspaceView: View {
           }
         )
         .frame(width: geo.size.width, height: geo.size.height)
-        .allowsHitTesting(nav.drawerProgress < 0.05 && !countyPickerOpen)
+        .allowsHitTesting(nav.drawerProgress < 0.05 && !overlayBlocksMap)
         // Content-sized overlays (not a full-screen VStack) — map keeps pan/draw hits.
+        // Closed panels are not in the tree, so they cannot steal taps.
         .overlay(alignment: .top) {
           VStack(alignment: .leading, spacing: 6) {
             workspaceBar
@@ -290,19 +336,29 @@ struct ResearchWorkspaceView: View {
     }
     // Edge-to-edge map under status bar + home indicator; chrome uses inset pads above.
     .ignoresSafeArea()
+    .onAppear {
+      hydrateFromSessionIfNeeded()
+    }
+    .onDisappear {
+      persistSession()
+    }
     .onChange(of: externalCameraNonce) { _, nonce in
       guard nonce != appliedExternalNonce, let focus = externalCameraFocus else { return }
       appliedExternalNonce = nonce
       cameraFocus = focus
+      restoredCamera = focus
       // Keep selection context; tuck desk so the map is visible.
       sheetSnap = .collapsed
       chromePanel = nil
       countyPickerOpen = false
+      propertySearchOpen = false
       status = "Opened on map."
+      persistSession(camera: focus)
     }
     .onChange(of: nav.researchChromeEpoch) { _, epoch in
       guard epoch != appliedChromeEpoch else { return }
       appliedChromeEpoch = epoch
+      // Tuck desk for drawer hits only — do not clear deskWanted / session sheet.
       sheetPresented = false
       chromePanel = nil
       propertySearchOpen = false
@@ -314,6 +370,10 @@ struct ResearchWorkspaceView: View {
         sheetPresented = false
         chromePanel = nil
         countyPickerOpen = false
+        propertySearchOpen = false
+      } else if deskWanted, !sheetPresented, !countyPickerOpen {
+        // Drawer closed — restore intentional desk without flying the county.
+        sheetPresented = true
       }
     }
     .onChange(of: sheetSnap) { _, snap in
@@ -321,13 +381,26 @@ struct ResearchWorkspaceView: View {
       if snap == .full {
         chromePanel = nil
       }
+      persistSession()
     }
     .onChange(of: destination) { _, dest in
+      persistSession()
       // Area + Analysis use the same ACS housing path as web multifamily parcel.
       guard dest == .area || dest == .property, selected != nil, housing == nil else { return }
       Task { await loadHousingContext() }
     }
+    .onChange(of: basemap) { _, _ in persistSession() }
+    .onChange(of: showParcels) { _, _ in persistSession() }
+    .onChange(of: terrain3D) { _, _ in persistSession() }
+    .onChange(of: reliefSlider) { _, _ in persistSession() }
+    .onChange(of: viewHeight) { _, _ in persistSession() }
+    .onChange(of: selectedTool) { _, _ in persistSession() }
     .confirmationDialog("Workspace", isPresented: $workspaceMenuOpen, titleVisibility: .visible) {
+      Button("Search property") {
+        countyPickerOpen = false
+        propertySearchOpen = true
+      }
+      Button("Map credits") { creditsRequestID += 1 }
       Button("Open Market Study") { onOpenMarketStudy() }
       Button("Open Prospects") { onOpenProspect() }
       Button("Cancel", role: .cancel) {}
@@ -343,11 +416,12 @@ struct ResearchWorkspaceView: View {
     return min(maxH, max(minH, raw))
   }
 
-  /// Web `ShiWorkspaceBar`: ‹ Back · Search property or area · ⋯ (phone denser bar).
-  /// Back opens the launch-7 county list (tap only) — not the account drawer.
+  /// Workspace bar: ‹ Back · county selector · ⋯
+  /// Back opens the shared left account drawer (same as the rest of the app).
+  /// Center county button opens the existing 7-county tap list — not editable / no keyboard.
   private var workspaceBar: some View {
     HStack(spacing: 6) {
-      Button(action: openCountyPicker) {
+      Button(action: backFromResearch) {
         Text("‹ BACK")
           .font(StoryHomeType.monoSection)
           .tracking(1.0)
@@ -358,20 +432,17 @@ struct ResearchWorkspaceView: View {
           .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("Back · pick county")
+      .accessibilityLabel("Back · open menu")
 
-      Button {
-        countyPickerOpen = false
-        propertySearchOpen.toggle()
-      } label: {
+      Button(action: openCountyPicker) {
         HStack(spacing: 6) {
-          Image(systemName: "magnifyingglass")
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(StoryHomeColors.gold)
-          Text("Search property or area")
-            .font(.system(size: 12))
-            .foregroundStyle(StoryHomeColors.paper.opacity(0.85))
+          Text(countyHeaderLabel)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(StoryHomeColors.paper.opacity(0.92))
             .lineLimit(1)
+          Image(systemName: "chevron.down")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(StoryHomeColors.gold)
           Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
@@ -381,17 +452,19 @@ struct ResearchWorkspaceView: View {
         .overlay {
           RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous)
             .stroke(
-              propertySearchOpen ? StoryHomeColors.gold.opacity(0.7) : StoryHomeColors.gold.opacity(0.35),
+              countyPickerOpen ? StoryHomeColors.gold.opacity(0.7) : StoryHomeColors.gold.opacity(0.35),
               lineWidth: 1
             )
         }
         .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("Search property or area")
+      .accessibilityLabel(countySource == nil ? "Select county" : "County \(countyHeaderLabel)")
+      .accessibilityHint("Opens the county list")
 
       Button {
         countyPickerOpen = false
+        propertySearchOpen = false
         workspaceMenuOpen = true
       } label: {
         Image(systemName: "ellipsis")
@@ -418,6 +491,8 @@ struct ResearchWorkspaceView: View {
         Spacer(minLength: 0)
         Button("Close") {
           countyPickerOpen = false
+          // Dismiss only — no county fly. Restore intentional desk if it was open.
+          if deskWanted { sheetPresented = true }
         }
         .font(StoryHomeType.control)
         .fontWeight(.semibold)
@@ -430,6 +505,7 @@ struct ResearchWorkspaceView: View {
 
       ForEach(LaunchCounty.allCases) { county in
         let active = county.rawValue == countySource
+          || (!sessionHydrated && county.rawValue == nav.researchSession.countySource)
         Button {
           selectCounty(county)
         } label: {
@@ -647,8 +723,10 @@ struct ResearchWorkspaceView: View {
           if !sheetPresented {
             Button {
               if selected == nil { destination = .area }
+              deskWanted = true
               sheetPresented = true
               sheetSnap = .peek
+              persistSession()
             } label: {
               Text("DESK")
                 .font(StoryHomeType.monoSection)
@@ -1638,18 +1716,116 @@ struct ResearchWorkspaceView: View {
 
   private func openCountyPicker() {
     // Collapse desk + tools so the county list sits on map like web Research county control.
+    // Does not fly / fit the county — only a deliberate county change does that.
     sheetPresented = false
     chromePanel = nil
     propertySearchOpen = false
     countyPickerOpen.toggle()
   }
 
-  private func selectCounty(_ county: LaunchCounty) {
-    countySource = county.rawValue
+  private func backFromResearch() {
+    // Shared left nav drawer — do not open the county picker; do not reset the map.
     countyPickerOpen = false
+    propertySearchOpen = false
+    persistSession()
+    openDrawer()
+  }
+
+  private func selectCounty(_ county: LaunchCounty) {
+    let previous = countySource
+    countyPickerOpen = false
+    // Same county / dismiss path — camera unchanged.
+    if previous == county.rawValue {
+      return
+    }
+    countySource = county.rawValue
     let center = county.mapCenter
-    cameraFocus = .init(latitude: center.lat, longitude: center.lng, zoom: county.mapZoom)
-    status = "\(county.displayName) · tap a parcel or search."
+    let focus = ResearchMapView.CameraFocus(
+      latitude: center.lat,
+      longitude: center.lng,
+      zoom: county.mapZoom
+    )
+    cameraFocus = focus
+    restoredCamera = focus
+    status = "\(county.displayName) · tap a parcel."
+    if deskWanted { sheetPresented = true }
+    persistSession(camera: focus)
+  }
+
+  private func hydrateFromSessionIfNeeded() {
+    guard !sessionHydrated else { return }
+    sessionHydrated = true
+    let session = nav.researchSession
+    guard session.active else {
+      // Cold start — no Polk lock; header stays “Select county” until a pick.
+      return
+    }
+    countySource = session.countySource
+    if let cam = session.camera {
+      restoredCamera = cam
+      // Do not assign cameraFocus here — that would animate a deliberate fly-to.
+    }
+    basemap = session.basemap
+    showParcels = session.showParcels
+    terrain3D = session.terrain3D
+    terrainExpanded = session.terrainExpanded
+    reliefSlider = session.reliefSlider
+    viewHeight = session.viewHeight
+    deskWanted = session.sheetPresented
+    sheetPresented = session.sheetPresented
+    sheetSnap = session.sheetSnap
+    destination = session.destination
+    propertyDetail = session.propertyDetail
+    selectedTool = session.selectedTool
+    measurePoints = session.measurePoints.map(\.coordinate)
+    measureRedoStack = session.measureRedoStack.map(\.coordinate)
+    drawPolygon = session.drawPolygon.map(\.coordinate)
+    distanceUnit = session.distanceUnit
+    areaUnit = session.areaUnit
+    savedFrameId = session.savedFrameId
+    if let propId = session.selectedPropId,
+      let lat = session.selectedLatitude,
+      let lng = session.selectedLongitude
+    {
+      let pick = ResearchMapView.ParcelPick(propId: propId, latitude: lat, longitude: lng)
+      selected = pick
+      Task { await loadProperty(pick) }
+    }
+  }
+
+  private func persistSession(camera: ResearchMapView.CameraFocus? = nil) {
+    var session = nav.researchSession
+    session.active = true
+    session.countySource = countySource
+    if let camera {
+      session.camera = camera
+    } else if let restoredCamera {
+      session.camera = restoredCamera
+    } else if let cameraFocus {
+      session.camera = cameraFocus
+    }
+    session.basemap = basemap
+    session.showParcels = showParcels
+    session.terrain3D = terrain3D
+    session.terrainExpanded = terrainExpanded
+    session.reliefSlider = reliefSlider
+    session.viewHeight = viewHeight
+    session.selectedPropId = selected?.propId
+    session.selectedLatitude = selected?.latitude
+    session.selectedLongitude = selected?.longitude
+    // Persist intentional desk — not transient chrome/drawer tuck.
+    session.sheetPresented = deskWanted
+    session.sheetSnap = sheetSnap
+    session.destination = destination
+    session.propertyDetail = propertyDetail
+    session.selectedTool = selectedTool
+    session.measurePoints = measurePoints.map(ResearchSessionCoord.init)
+    session.measureRedoStack = measureRedoStack.map(ResearchSessionCoord.init)
+    session.drawPolygon = drawPolygon.map(ResearchSessionCoord.init)
+    session.distanceUnit = distanceUnit
+    session.areaUnit = areaUnit
+    session.savedFrameId = savedFrameId
+    nav.researchSession = session
   }
 
   private func runPropertySearch() async {
@@ -1673,7 +1849,7 @@ struct ResearchWorkspaceView: View {
       let payload = try await api.searchProperties(
         accessToken: token,
         query: q,
-        source: countySource
+        source: countySource // nil → search across launch-7 (scoped when county locked)
       )
       propertySearchHits = payload.results
       propertySearchDidRun = true
@@ -1698,8 +1874,10 @@ struct ResearchWorkspaceView: View {
     propertySearchOpen = false
     propertySearchHits = []
     cameraFocus = .init(latitude: lat, longitude: lng, zoom: 15)
+    deskWanted = true
     sheetPresented = true
     sheetSnap = .peek
+    persistSession()
     Task { await loadProperty(pick) }
   }
 
@@ -1724,7 +1902,9 @@ struct ResearchWorkspaceView: View {
       property = payload.property
       if let src = payload.property?.source, LaunchCounty(rawValue: src) != nil {
         // Stay locked to the parcel's launch county (web countyLockRef).
+        // Does not fly the camera — only a deliberate county-button change does.
         countySource = src
+        persistSession()
       }
       if payload.property == nil {
         status = payload.error ?? "No property record for this parcel."
@@ -1825,7 +2005,7 @@ struct ResearchWorkspaceView: View {
     status = nil
     defer { busy = false }
     do {
-      let studyCounty = property?.source ?? countySource
+      let studyCounty = property?.source ?? countySource ?? LaunchCounty.polk.rawValue
       let folders = try await api.listStudyFolders(
         accessToken: token,
         countySource: studyCounty
@@ -1904,8 +2084,10 @@ struct ResearchWorkspaceView: View {
         cameraFocus = .init(latitude: lat, longitude: lng, zoom: frame.mapZoom ?? 15)
       }
       status = "Reopened \(frame.name ?? "study")."
+      deskWanted = false
       sheetPresented = false
       selected = nil
+      persistSession()
     } catch {
       status = error.localizedDescription
     }

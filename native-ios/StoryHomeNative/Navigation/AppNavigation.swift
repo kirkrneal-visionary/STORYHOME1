@@ -25,8 +25,13 @@ final class AppNavigation {
   var marketLiveSearch: ListingSearch = ListingSearch()
   var drawerProgress: CGFloat = 0
   /// Bumped before leaving Research (drawer Home / dock) so the desk overlay dismisses first.
-  /// Research ‹ Back opens the county picker — it does not bump this epoch.
+  /// Research ‹ Back opens the account drawer — it does not bump this epoch by itself
+  /// (MainTabShell.openDrawer still dismisses desk chrome for hit-testing).
   var researchChromeEpoch: Int = 0
+
+  /// In-session Archie Research workspace (county, camera, layers, parcel, desk, drawings).
+  /// Survives tab switches while the app process lives — not force-quit / cold start.
+  var researchSession = ResearchMapSession()
 
   var isPro: Bool = false
 
