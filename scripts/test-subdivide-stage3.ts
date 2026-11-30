@@ -70,6 +70,40 @@ assert.ok(flags.some((f) => f.id === "overlap" && f.tone === "ok"));
 assert.ok(flags.some((f) => f.id === "gaps" && f.honesty === "Unresolved"));
 assert.ok(flags.some((f) => f.id === "connect"));
 
+// Interior rings (holes) must reduce Calculated acres — do not inflate vs CAD.
+const withHole = analyzeSubdivideTopology([
+  {
+    source: "polk_cad",
+    propId: "hole",
+    legalAcreage: 10,
+    geometry: {
+      type: "Polygon",
+      coordinates: [
+        [
+          [-95.0, 30.7],
+          [-94.99, 30.7],
+          [-94.99, 30.71],
+          [-95.0, 30.71],
+          [-95.0, 30.7],
+        ],
+        [
+          [-94.997, 30.703],
+          [-94.993, 30.703],
+          [-94.993, 30.707],
+          [-94.997, 30.707],
+          [-94.997, 30.703],
+        ],
+      ],
+    },
+  },
+]);
+const noHole = analyzeSubdivideTopology([a]);
+assert.ok(
+  withHole.perParcel[0]!.calculatedAcres <
+    noHole.perParcel[0]!.calculatedAcres - 0.05,
+  "hole ring must subtract from calculated acres",
+);
+
 const idle = subdivideTopologyFlagRows(null, 0);
 assert.equal(idle[0]?.id, "idle");
 

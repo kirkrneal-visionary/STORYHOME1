@@ -228,6 +228,10 @@ function ResultsBlock({
   onHighlightChange: (id: string | null) => void;
 }) {
   const s = alt.summary;
+  const selectedFeature =
+    highlightId && !highlightId.startsWith("kind:")
+      ? alt.features.find((f) => f.properties.id === highlightId) ?? null
+      : null;
   const rowActive = (id: string) => {
     if (!highlightId) return false;
     if (highlightId === id) return true;
@@ -270,6 +274,35 @@ function ResultsBlock({
       <div className="font-mono text-[11px] font-bold uppercase tracking-wide text-gold">
         Results · {alt.title}
       </div>
+      {selectedFeature &&
+      (selectedFeature.properties.kind === "residential_lot" ||
+        selectedFeature.properties.kind === "commercial_lot" ||
+        selectedFeature.properties.kind === "drainage_reservation" ||
+        selectedFeature.properties.kind === "green") ? (
+        <div
+          data-subdivide-lot-detail
+          className="rounded-lg bg-gold/15 px-3 py-2.5 ring-1 ring-gold/40"
+        >
+          <div className="text-[12px] font-bold uppercase tracking-wide text-gold">
+            Selected on map
+          </div>
+          <div className="mt-1 text-[16px] font-semibold text-[var(--paper)]">
+            {selectedFeature.properties.label}
+          </div>
+          <div className="mt-0.5 font-mono text-[12px] text-[var(--muted)]">
+            {selectedFeature.properties.kind.replace(/_/g, " ")} ·{" "}
+            {selectedFeature.properties.honesty} · final polygon acres
+          </div>
+          <button
+            type="button"
+            data-subdivide-lot-detail-clear
+            onClick={() => onHighlightChange(null)}
+            className="mt-2 text-[13px] font-semibold text-gold"
+          >
+            Clear selection
+          </button>
+        </div>
+      ) : null}
       {row(
         "parent",
         "Selected acreage",
@@ -309,7 +342,7 @@ function ResultsBlock({
       {s.drainageReserveAcres > 0
         ? row(
             "drainage",
-            "Drainage reservation",
+            "Potential drainage area",
             `${formatConceptAcres(s.drainageReserveAcres)} ac`,
             s.drainageHonesty,
           )
@@ -333,13 +366,14 @@ const MAP_ACTION_COPY: Record<
     instruction: "Tap parcels on the map to add or remove them.",
   },
   frontage: {
-    title: "Choose frontage",
-    instruction: "Tap two points on the parcel boundary for commercial frontage.",
+    title: "Choose entrance / frontage",
+    instruction:
+      "Tap two points on the parcel boundary for the proposed entrance edge. A nearby highway is not automatically available access.",
   },
   edit: {
     title: "Inspect layout",
     instruction:
-      "Pan and zoom to inspect roads and lots. Tap a Results row to highlight that use. Change Layout priorities and Update layout to redraw.",
+      "Pan and zoom to inspect roads and lots. Tap a proposed lot on the map for its acres in Results. Change Layout priorities and Update layout to redraw.",
   },
 };
 
@@ -1036,6 +1070,29 @@ export function ShiSubdivideDesk({
             </div>
           ) : null}
 
+          {goal === "residential" ||
+          (goal !== "residential" && commercial.mode !== "frontage") ? (
+            <div data-subdivide-entrance-pick className="space-y-2">
+              <div className="text-[15px] font-semibold text-[var(--paper)]">
+                Proposed entrance
+              </div>
+              <button
+                type="button"
+                data-subdivide-entrance-pick
+                onClick={() => startMapAction("frontage")}
+                className="min-h-11 w-full rounded-xl bg-[color-mix(in_srgb,var(--paper)_12%,transparent)] px-4 text-[15px] font-bold text-[var(--paper)]"
+              >
+                {commercial.frontage
+                  ? "Entrance set · Choose again"
+                  : "Set entrance on map"}
+              </button>
+              <p className="text-[12px] leading-snug text-[var(--muted)]">
+                Tap two boundary points. Changing the entrance regenerates the
+                road layout. Mapped highway frontage ≠ legal access.
+              </p>
+            </div>
+          ) : null}
+
           <div
             data-subdivide-generate-block
             className="sticky bottom-0 space-y-2 border-t border-[color-mix(in_srgb,var(--paper)_12%,transparent)] bg-[color-mix(in_srgb,var(--env-1)_92%,transparent)] pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
@@ -1122,9 +1179,10 @@ export function ShiSubdivideDesk({
               ))}
             </div>
             <p className="text-[12px] leading-snug text-[var(--muted)]">
-              Road, green-space, terrain, and drainage assumptions. Follow
-              terrain biases drainage using 3DEP aspect when available.
-              Visual exaggeration never enters math.
+              Analysis order: terrain → frontage/entrance → roads → potential
+              drainage → lots. Follow terrain strengthens contour-aligned roads
+              away from the downhill drainage cluster (3DEP). Visual Relief
+              exaggeration never enters math.
             </p>
           </div>
 
@@ -1247,7 +1305,8 @@ export function ShiSubdivideDesk({
                   <span className="h-2.5 w-2.5 rounded-sm bg-[#6fad52]" /> Green
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-sm bg-[#4a7fa0]" /> Drainage
+                  <span className="h-2.5 w-2.5 rounded-sm bg-[#4a7fa0]" /> Potential
+                  drainage
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-sm bg-[#e8e4da] ring-1 ring-[#4a453c]/60" />{" "}

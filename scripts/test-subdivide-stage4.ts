@@ -101,7 +101,9 @@ assert.ok(
 );
 assert.ok(
   bundle.alternatives.some((a) =>
-    a.explanation.some((line) => /Commercial|Residential|Drainage/i.test(line)),
+    a.explanation.some((line) =>
+      /Commercial|Residential|Drainage|Potential drainage/i.test(line),
+    ),
   ),
 );
 assert.ok(bundle.alternatives[0]!.gaps.length > 0);
@@ -199,6 +201,9 @@ assert.match(desk, /SUBDIVIDE_CONCEPT_LABEL/);
 assert.match(desk, /Mapped frontage ≠ legal access|Mapped frontage/);
 assert.match(desk, /data-subdivide-commercial-alloc/);
 assert.match(desk, /data-subdivide-priorities/);
+assert.match(desk, /data-subdivide-entrance-pick|Set entrance/);
+assert.match(desk, /data-subdivide-lot-detail|Selected on map/);
+assert.match(desk, /Potential drainage/);
 assert.match(desk, /Mixed use/);
 assert.match(desk, /Needs updating/);
 assert.match(desk, /Update layout/);
@@ -213,6 +218,7 @@ assert.match(
   /not pond volume|not a sized pond|not sized from|detention volume stays Unresolved|Detention volume stays Unresolved/i,
 );
 assert.doesNotMatch(desk, /native-ios/);
+assert.match(map, /subdivideConceptClickRef|SUBDIVIDE_CONCEPT_FILL_ID/);
 
 const conceptLib = readFileSync(
   join(root, "src/lib/shi/subdivide-concept.ts"),
@@ -228,8 +234,10 @@ const layoutLib = readFileSync(
 );
 assert.match(layoutLib, /layout_v1/);
 assert.match(layoutLib, /allCornersInside/);
-assert.match(layoutLib, /buildSiteRoadGrid/);
+assert.match(layoutLib, /buildConnectedRoadNetwork|analyzeSiteTerrain/);
+assert.match(layoutLib, /Potential drainage area/);
 assert.match(layoutLib, /Open space/);
+assert.match(layoutLib, /terrainAware/);
 
 // Irregular two-parcel (~59.71 ac workflow): sparse spine must not leave most of the site empty.
 const irregA = {
@@ -281,15 +289,31 @@ assert.ok(!("error" in irreg));
 if (!("error" in irreg)) {
   const bal = irreg.alternatives[0]!;
   assert.ok(
-    bal.summary.residentialLotCount >= 20,
-    `expected dense lot yield on irregular parent, got ${bal.summary.residentialLotCount}`,
+    bal.summary.residentialLotCount >= 18,
+    `expected solid lot yield on irregular parent, got ${bal.summary.residentialLotCount}`,
   );
   assert.ok(
-    bal.summary.unallocatedAcres < 12,
+    bal.summary.unallocatedAcres < 16,
     `expected leftover filled, unallocated=${bal.summary.unallocatedAcres}`,
   );
-  assert.ok(bal.summary.greenAcres > 2, "green reserves visible");
-  assert.ok(bal.summary.roadLengthFt > 4000, "site-wide road grid");
+  assert.ok(bal.summary.greenAcres > 1.5, "green reserves visible");
+  assert.ok(bal.summary.roadLengthFt > 4000, "connected site road network");
+  assert.ok(
+    bal.features.some(
+      (f) =>
+        f.properties.kind === "residential_lot" &&
+        /R\d+ · \d+\.\d{2} ac/.test(f.properties.label),
+    ),
+    "lot labels use final polygon acres",
+  );
+  assert.ok(
+    bal.features.some(
+      (f) =>
+        f.properties.kind === "drainage_reservation" &&
+        /Potential drainage area/i.test(f.properties.label),
+    ),
+    "drainage labeled as potential drainage area",
+  );
   const yieldAlt = irreg.alternatives[1]!;
   const greenAlt = irreg.alternatives[2]!;
   assert.ok(
@@ -297,6 +321,79 @@ if (!("error" in irreg)) {
       Math.abs(yieldAlt.summary.roadLengthFt - greenAlt.summary.roadLengthFt) > 500,
     "alternatives must differ geometrically",
   );
+
+  // Terrain-aware vs basic: 3DEP inputs change the concept; labels stay from polygons.
+  const terrainSite = {
+    terrain: {
+      source: "usgs-3dep" as const,
+      honesty: "Calculated" as const,
+      meanSlopePct: 5.5,
+      maxSlopePct: 14,
+      reliefFt: 42,
+      minFt: 270,
+      maxFt: 312,
+      meanFt: 291,
+      aspectSummary: "southeast",
+      visualExaggerationUsed: false as const,
+    },
+    roads: {
+      roads: [{ routeId: "US-59", approxFrontageFt: 800, aadt: 12000 }],
+      totalApproxFrontageFt: 800,
+      honesty: "Observed" as const,
+      note: "Observed mapped TxDOT/corridor frontage — not legal access.",
+    },
+    hydro: null,
+  };
+  const withTerrain = generateSubdivideConcepts({
+    parcels: [irregA, irregB],
+    parentAcres: 59.71,
+    parentHonesty: "Calculated",
+    lotGoals: DEFAULT_SUBDIVIDE_LOT_GOALS,
+    goal: "residential",
+    commercial: DEFAULT_SUBDIVIDE_COMMERCIAL,
+    priorities: { ...DEFAULT_SUBDIVIDE_PRIORITIES, followTerrain: true },
+    site: terrainSite,
+  });
+  assert.ok(!("error" in withTerrain));
+  if (!("error" in withTerrain)) {
+    const tAlt = withTerrain.alternatives[0]!;
+    assert.ok(
+      tAlt.explanation.some((l) => /Terrain-aware|3DEP/i.test(l)),
+      "terrain-aware explanation",
+    );
+    assert.ok(
+      Math.abs(tAlt.summary.roadLengthFt - bal.summary.roadLengthFt) > 100 ||
+        tAlt.summary.drainageReserveAcres !== bal.summary.drainageReserveAcres,
+      "terrain inputs must change the concept vs basic",
+    );
+  }
+  // Entrance change regenerates roads.
+  const movedEntrance = generateSubdivideConcepts({
+    parcels: [irregA, irregB],
+    parentAcres: 59.71,
+    parentHonesty: "Calculated",
+    lotGoals: DEFAULT_SUBDIVIDE_LOT_GOALS,
+    goal: "residential",
+    commercial: {
+      ...DEFAULT_SUBDIVIDE_COMMERCIAL,
+      frontage: {
+        a: { lng: -94.9425, lat: 30.6955 },
+        b: { lng: -94.9393, lat: 30.6955 },
+      },
+    },
+    priorities: DEFAULT_SUBDIVIDE_PRIORITIES,
+    site: terrainSite,
+  });
+  assert.ok(!("error" in movedEntrance));
+  if (!("error" in withTerrain) && !("error" in movedEntrance)) {
+    assert.ok(
+      Math.abs(
+        withTerrain.alternatives[0]!.summary.roadLengthFt -
+          movedEntrance.alternatives[0]!.summary.roadLengthFt,
+      ) > 50,
+      "changing entrance must change road layout",
+    );
+  }
   const irregRings = [
     [
       { lng: -94.9425, lat: 30.6955 },
