@@ -121,8 +121,10 @@ struct ResearchWorkspaceView: View {
   @State private var terrainExpanded = false
   /// Web Relief slider → MapLibre DEM exaggeration (1…2.2).
   @State private var reliefSlider: Double = 0
-  /// Web View height → camera pitch/zoom presentation (0…1).
+  /// Web View height → camera distance (zoom) while 3D; 0 = low/closer, 1 = high/farther.
   @State private var viewHeight: Double = 0.42
+  /// True while Relief/View height thumb is down — blocks map pan/zoom under the slider.
+  @State private var terrainSliderDragging = false
   /// True when DEM mesh is wired; false = pitch-only (honest camera≠terrain).
   @State private var terrainMeshWired = false
   @State private var locateRequestID = 0
@@ -261,7 +263,9 @@ struct ResearchWorkspaceView: View {
           creditsRequestID: creditsRequestID,
           compassTopMargin: compassTopMargin,
           compassTrailingMargin: 12,
-          mapInteractionsEnabled: nav.drawerProgress < 0.05 && !overlayBlocksMap,
+          mapInteractionsEnabled: nav.drawerProgress < 0.05
+            && !overlayBlocksMap
+            && !terrainSliderDragging,
           activeTool: selectedTool,
           measurePoints: measurePoints,
           drawPolygon: drawPolygon,
@@ -794,14 +798,18 @@ struct ResearchWorkspaceView: View {
             Text(
               terrainMeshWired
                 ? "Mapped elevation — not a survey."
-                : "Pitch only so far — Relief waits on DEM mesh."
+                : "Elevation mesh unavailable — 3D is camera tilt only (not terrain)."
             )
             .font(StoryHomeType.monoSection)
-            .foregroundStyle(terrainMeshWired ? StoryHomeColors.navy.opacity(0.8) : StoryHomeColors.navy)
+            .foregroundStyle(
+              terrainMeshWired
+                ? StoryHomeColors.paper.opacity(0.78)
+                : StoryHomeColors.gold.opacity(0.9)
+            )
             .padding(.horizontal, 8)
-            .padding(.vertical, 5)
+            .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(StoryHomeColors.paper.opacity(0.95))
+            .background(StoryHomeColors.env2.opacity(0.55))
             .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
           }
           .padding(.top, 2)
@@ -942,13 +950,21 @@ struct ResearchWorkspaceView: View {
     VStack(alignment: .leading, spacing: 2) {
       Text(title)
         .font(StoryHomeType.monoSection)
-        .foregroundStyle(StoryHomeColors.navy.opacity(0.85))
-      Slider(value: value, in: 0...1)
-        .tint(StoryHomeColors.navy)
+        .foregroundStyle(StoryHomeColors.gold)
+      Slider(
+        value: value,
+        in: 0...1,
+        onEditingChanged: { editing in
+          terrainSliderDragging = editing
+        }
+      )
+      .tint(StoryHomeColors.gold)
     }
     .padding(.horizontal, 8)
-    .padding(.vertical, 5)
-    .background(StoryHomeColors.paper.opacity(0.95))
+    .padding(.vertical, 6)
+    .frame(minHeight: 44)
+    .contentShape(Rectangle())
+    .background(StoryHomeColors.env2.opacity(0.55))
     .clipShape(RoundedRectangle(cornerRadius: StoryHomeRadius.sm, style: .continuous))
   }
 
@@ -1000,6 +1016,7 @@ struct ResearchWorkspaceView: View {
   private func toggleChromePanel(_ panel: MapChromePanel) {
     if chromePanel == panel {
       chromePanel = nil
+      terrainSliderDragging = false
       if panel == .tools, selectedTool != .hand {
         selectedTool = .hand
         toolNote = nil
@@ -1007,6 +1024,9 @@ struct ResearchWorkspaceView: View {
       return
     }
     chromePanel = panel
+    if panel != .map {
+      terrainSliderDragging = false
+    }
     collapseSheetForTools()
   }
 

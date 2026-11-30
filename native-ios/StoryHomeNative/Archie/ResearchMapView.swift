@@ -54,7 +54,8 @@ struct ResearchMapView: UIViewRepresentable {
   var terrain3D: Bool
   /// DEM exaggeration (web Relief). 1 = natural, ~2.2 = enhanced.
   var reliefExaggeration: Double
-  /// Camera vs land (web View height). 0 = low skim, 1 = high look — pitch only.
+  /// Camera vs land (web View height). 0 = low skim / closer, 1 = high look / farther.
+  /// Drives camera distance (zoom) while keeping center + bearing anchored — not pitch-as-height.
   var viewHeight: Double
   var locateRequestID: Int
   var styleReloadID: Int
@@ -70,7 +71,7 @@ struct ResearchMapView: UIViewRepresentable {
   var measureTip: CLLocationCoordinate2D? = nil
   var drawPolygon: [CLLocationCoordinate2D] = []
   var onLoadStateChange: ((ResearchMapLoadState) -> Void)?
-  /// True when DEM mesh (`setTerrain`) wired; false means pitch-only presentation.
+  /// True when DEM mesh (`setTerrain`) wired; false means 3D is camera tilt only (no DEM).
   var onTerrainMeshChange: ((Bool) -> Void)?
   var onCameraIdle: ((CameraFocus) -> Void)?
   var onMeasureTap: ((CLLocationCoordinate2D) -> Void)?
@@ -237,6 +238,15 @@ struct ResearchMapView: UIViewRepresentable {
     private var terrainMeshWired = false
     private var firstTerrainEnable = true
     private var suppressCameraIdle = false
+    /// Last terrain on/off applied to the map — skip redundant setTerrain rebinds.
+    private var appliedTerrainOn: Bool?
+    /// Last DEM exaggeration sent to the bridge (skip rebind when unchanged).
+    private var appliedExaggeration: Double?
+    /// Last View height that drove a camera distance update.
+    private var appliedViewHeight: Double?
+    /// Zoom at View height = 0.5 (neutral). Slider moves are distance deltas from this anchor.
+    private var viewHeightAnchorZoom: Double?
+    private var suppressCameraIdleWorkItem: DispatchWorkItem?
     private var loadWatch: Timer?
     private var tapRecognizer: UITapGestureRecognizer?
     private var drawPan: UIPanGestureRecognizer?
@@ -277,7 +287,7 @@ struct ResearchMapView: UIViewRepresentable {
     }
 
     func applyCamera(_ focus: CameraFocus, on map: MLNMapView, animated: Bool) {
-      suppressCameraIdle = true
+      beginSuppressCameraIdle()
       map.setCenter(
         CLLocationCoordinate2D(latitude: focus.latitude, longitude: focus.longitude),
         zoomLevel: focus.zoom,
@@ -285,11 +295,32 @@ struct ResearchMapView: UIViewRepresentable {
         animated: animated
       )
       let camera = map.camera
+      camera.centerCoordinate = CLLocationCoordinate2D(
+        latitude: focus.latitude,
+        longitude: focus.longitude
+      )
+      camera.heading = focus.bearing
       camera.pitch = CGFloat(focus.pitch)
       map.setCamera(camera, animated: animated)
-      DispatchQueue.main.async { [weak self] in
+      // Re-anchor View height so a later slider drag does not fight this fly-to.
+      if pendingTerrain3D {
+        viewHeightAnchorZoom = focus.zoom - Self.viewHeightZoomDelta(pendingViewHeight)
+      }
+      endSuppressCameraIdle(after: animated ? 0.35 : 0.05)
+    }
+
+    private func beginSuppressCameraIdle() {
+      suppressCameraIdleWorkItem?.cancel()
+      suppressCameraIdle = true
+    }
+
+    private func endSuppressCameraIdle(after delay: TimeInterval) {
+      suppressCameraIdleWorkItem?.cancel()
+      let work = DispatchWorkItem { [weak self] in
         self?.suppressCameraIdle = false
       }
+      suppressCameraIdleWorkItem = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     func showMapCredits() {
@@ -299,6 +330,11 @@ struct ResearchMapView: UIViewRepresentable {
 
     func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
       guard !suppressCameraIdle else { return }
+      // User pan/zoom/rotate — re-anchor View height distance so the next slider
+      // move is relative to where they left the desk (never compounds mid-drag).
+      if pendingTerrain3D {
+        viewHeightAnchorZoom = mapView.zoomLevel - Self.viewHeightZoomDelta(pendingViewHeight)
+      }
       let focus = CameraFocus(
         latitude: mapView.centerCoordinate.latitude,
         longitude: mapView.centerCoordinate.longitude,
@@ -328,6 +364,12 @@ struct ResearchMapView: UIViewRepresentable {
 
     func loadBundledStyle(on map: MLNMapView) {
       styleReady = false
+      // Style reload drops DEM mesh — force a fresh setTerrain / 3D camera pass.
+      terrainMeshWired = false
+      appliedTerrainOn = nil
+      appliedExaggeration = nil
+      appliedViewHeight = nil
+      // Keep viewHeightAnchorZoom so restore doesn't yank the desk after reload.
       publishLoadState(.loading)
       if let styleURL = Bundle.main.url(
         forResource: "launch7-m1.style",
@@ -506,47 +548,83 @@ struct ResearchMapView: UIViewRepresentable {
       pendingExaggeration = exaggeration
       pendingViewHeight = viewHeight
       guard let map = mapView, styleReady else { return }
+
+      let terrainToggled = appliedTerrainOn != on
+      let exaggerationChanged =
+        appliedExaggeration.map { abs($0 - exaggeration) > 0.01 } ?? true
+      let viewHeightChanged =
+        appliedViewHeight.map { abs($0 - viewHeight) > 0.002 } ?? true
+
       map.isPitchEnabled = on
       map.isRotateEnabled = on
+
       if on {
         // Web reliefFor3dApply: first enable stays natural until mesh exists.
-        let appliedExaggeration: Double
-        if firstTerrainEnable {
-          appliedExaggeration = min(exaggeration, 1.0)
-        } else {
-          appliedExaggeration = exaggeration
-        }
-        let wired = enableTerrainIfPossible(on: map, exaggeration: appliedExaggeration)
-        if wired {
-          firstTerrainEnable = false
-        }
-        publishTerrainMesh(wired)
-        applyHillshade(visible: pendingBasemap != .satellite, exaggeration: appliedExaggeration)
+        let targetExaggeration: Double =
+          firstTerrainEnable ? min(exaggeration, 1.0) : exaggeration
 
-        // View height → camera pitch only (never land elevation).
-        // Web: pitch only — never snap zoom; leave the desk where the user put it.
-        // (A prior zoom nudge fought Measure taps: every vertex add re-ran
-        // updateUIView → applyTerrain3D → auto zoom-out / jump.)
-        let pitch = cameraPitch(viewHeight: viewHeight)
-        if abs(map.camera.pitch - pitch) > 1.5 {
-          let camera = map.camera
-          camera.pitch = pitch
-          map.setCamera(camera, animated: false)
+        // CRITICAL: do not rebind setTerrain on every SwiftUI update / slider tick.
+        // Re-applying DEM mesh mid-drag was the main perspective jump.
+        // Retry an unwired mesh only until the first attempt for this exaggeration
+        // (appliedExaggeration == nil), not on every unrelated state churn.
+        let needsMeshBind =
+          terrainToggled
+          || exaggerationChanged
+          || (!terrainMeshWired && appliedExaggeration == nil)
+        if needsMeshBind {
+          let wired = enableTerrainIfPossible(on: map, exaggeration: targetExaggeration)
+          if wired {
+            firstTerrainEnable = false
+          }
+          publishTerrainMesh(wired)
+          applyHillshade(
+            visible: pendingBasemap != .satellite,
+            exaggeration: targetExaggeration
+          )
+          appliedExaggeration = targetExaggeration
         }
+
+        if terrainToggled {
+          // Entering 3D: real camera pitch (not faked as terrain). Capture distance anchor.
+          ensureViewHeightAnchor(on: map, viewHeight: viewHeight)
+          applyEnter3DCamera(on: map, viewHeight: viewHeight)
+        } else if viewHeightChanged {
+          // View height = camera distance only; center + bearing stay put.
+          ensureViewHeightAnchor(on: map, viewHeight: appliedViewHeight ?? viewHeight)
+          applyViewHeightDistance(on: map, viewHeight: viewHeight)
+        }
+
+        appliedTerrainOn = true
+        appliedViewHeight = viewHeight
       } else {
-        disableTerrainIfPossible(on: map)
-        publishTerrainMesh(false)
-        applyHillshade(visible: false, exaggeration: 1)
-        firstTerrainEnable = true
-        if map.camera.pitch > 2 {
-          let camera = map.camera
-          camera.pitch = 0
-          map.setCamera(camera, animated: true)
+        if appliedTerrainOn != false {
+          disableTerrainIfPossible(on: map)
+          publishTerrainMesh(false)
+          applyHillshade(visible: false, exaggeration: 1)
+          firstTerrainEnable = true
+          viewHeightAnchorZoom = nil
+          appliedExaggeration = nil
+          appliedViewHeight = nil
+          if map.camera.pitch > 2 {
+            beginSuppressCameraIdle()
+            let center = map.centerCoordinate
+            let bearing = map.direction
+            let zoom = map.zoomLevel
+            map.setCenter(center, zoomLevel: zoom, direction: bearing, animated: false)
+            let camera = map.camera
+            camera.centerCoordinate = center
+            camera.heading = bearing
+            camera.pitch = 0
+            // Instant flatten — no delayed ease that jumps after finger-up.
+            map.setCamera(camera, animated: false)
+            endSuppressCameraIdle(after: 0.05)
+          }
         }
         if pendingTool != .draw {
           map.isRotateEnabled = false
           map.isPitchEnabled = false
         }
+        appliedTerrainOn = false
       }
       applyTool(pendingTool)
     }
@@ -559,11 +637,61 @@ struct ResearchMapView: UIViewRepresentable {
       }
     }
 
-    private func cameraPitch(viewHeight: Double) -> CGFloat {
-      // Web cameraPitchForPreset("3d", viewHeight): base 54 + pitchDelta.
-      let base: Double = 54
-      let pitchDelta = (0.5 - viewHeight) * 10
-      return CGFloat(min(64, max(22, base + pitchDelta)))
+    /// Web `viewHeightAdjust.zoomDelta`: high slider → farther (zoom out).
+    private static func viewHeightZoomDelta(_ viewHeight: Double) -> Double {
+      let u = min(1, max(0, viewHeight))
+      return (0.5 - u) * 1.1
+    }
+
+    /// Stable 3D look-across pitch (web RESEARCH_TERRAIN_PITCH_3D). Not View height.
+    private static let terrain3DPitch: CGFloat = 54
+
+    private func ensureViewHeightAnchor(on map: MLNMapView, viewHeight: Double) {
+      if viewHeightAnchorZoom == nil {
+        viewHeightAnchorZoom = map.zoomLevel - Self.viewHeightZoomDelta(viewHeight)
+      }
+    }
+
+    /// First 3D enable: set real pitch once; seed distance from current zoom + View height.
+    private func applyEnter3DCamera(on map: MLNMapView, viewHeight: Double) {
+      beginSuppressCameraIdle()
+      let center = map.centerCoordinate
+      let bearing = map.direction
+      let anchor = viewHeightAnchorZoom ?? map.zoomLevel
+      viewHeightAnchorZoom = anchor
+      let targetZoom = clampedZoom(anchor + Self.viewHeightZoomDelta(viewHeight), on: map)
+      map.setCenter(center, zoomLevel: targetZoom, direction: bearing, animated: false)
+      let camera = map.camera
+      camera.centerCoordinate = center
+      camera.heading = bearing
+      camera.pitch = Self.terrain3DPitch
+      map.setCamera(camera, animated: false)
+      endSuppressCameraIdle(after: 0.05)
+    }
+
+    /// View height drag: change camera distance (zoom) only — never recenter / rebear / pitch.
+    private func applyViewHeightDistance(on map: MLNMapView, viewHeight: Double) {
+      guard let anchor = viewHeightAnchorZoom else { return }
+      beginSuppressCameraIdle()
+      let center = map.centerCoordinate
+      let bearing = map.direction
+      let pitch = map.camera.pitch
+      let targetZoom = clampedZoom(anchor + Self.viewHeightZoomDelta(viewHeight), on: map)
+      // Prefer setCenter zoom API so we do not rewrite MLNMapCamera altitude
+      // (pitch-only camera rewrite + terrain mesh was a jump source).
+      map.setCenter(center, zoomLevel: targetZoom, direction: bearing, animated: false)
+      if abs(map.camera.pitch - pitch) > 0.25 {
+        let camera = map.camera
+        camera.centerCoordinate = center
+        camera.heading = bearing
+        camera.pitch = pitch
+        map.setCamera(camera, animated: false)
+      }
+      endSuppressCameraIdle(after: 0.05)
+    }
+
+    private func clampedZoom(_ zoom: Double, on map: MLNMapView) -> Double {
+      min(map.maximumZoomLevel, max(map.minimumZoomLevel, zoom))
     }
 
     /// Wire MapLibre DEM mesh against bundled `story-lidar-dem` (Avaris MLNTerrain).
