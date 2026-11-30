@@ -80,7 +80,8 @@ const map = readFileSync(
 );
 assert.match(map, /data-map-tool="subdivide"/);
 assert.match(map, /Hand · Measure · Draw · Subdivide|Hand, Measure, Draw, Subdivide/);
-assert.match(map, /ShiSubdivideDesk/);
+assert.match(map, /onSubdivideDeskChange/);
+assert.doesNotMatch(map, /data-subdivide-desk-anchor/);
 assert.match(map, /shiSubdivideTopology/);
 assert.match(map, /shiFloodAtPoint/);
 assert.match(map, /shiEnvironmentAtPoint/);
@@ -101,13 +102,23 @@ assert.match(desk, /data-subdivide-cad-acres/);
 assert.match(desk, /data-subdivide-calc-acres/);
 assert.match(desk, /data-subdivide-flags/);
 assert.match(desk, /data-subdivide-lot-goals/);
-assert.match(desk, /Minimum lot/);
-assert.match(desk, /Target lot/);
+assert.match(desk, /Minimum lot size/);
+assert.match(desk, /Target lot size/);
 assert.match(desk, /data-subdivide-pin-flags/);
 assert.match(desk, /Flood acreage Unresolved/);
 assert.match(desk, /Wetland acreage Unresolved/);
 assert.match(desk, /SUBDIVIDE_SELECTION_LABEL/);
+assert.match(desk, /Mixed use/);
+assert.match(desk, /data-subdivide-sections/);
 assert.doesNotMatch(desk, /native-ios/);
+
+const view = readFileSync(
+  join(root, "src/components/broker/intelligence/PropertyIntelligenceView.tsx"),
+  "utf8",
+);
+assert.match(view, /ShiSubdivideDesk/);
+assert.match(view, /data-research-subdivide-panel/);
+assert.match(view, /onSubdivideDeskChange/);
 
 const client = readFileSync(join(root, "src/lib/shi/client.ts"), "utf8");
 assert.match(client, /shiSubdivideTopology/);

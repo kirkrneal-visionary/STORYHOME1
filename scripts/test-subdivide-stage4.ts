@@ -134,7 +134,7 @@ const map = readFileSync(
 );
 assert.match(map, /shi-subdivide-concept/);
 assert.match(map, /generateSubdivideConcepts/);
-assert.match(map, /data-subdivide-generate|onGenerate=\{handleSubdivideGenerate\}/);
+assert.match(map, /data-subdivide-generate|onGenerate: handleSubdivideGenerate|onGenerate=\{handleSubdivideGenerate\}/);
 assert.doesNotMatch(map, /native-ios/);
 
 const desk = readFileSync(
@@ -152,8 +152,14 @@ assert.match(desk, /SUBDIVIDE_CONCEPT_LABEL/);
 assert.match(desk, /Mapped frontage ≠ legal access|Mapped frontage/);
 assert.match(desk, /data-subdivide-commercial-alloc/);
 assert.match(desk, /data-subdivide-priorities/);
+assert.match(desk, /Mixed use/);
+assert.match(desk, /Needs updating/);
+assert.match(desk, /Update layout/);
+assert.match(desk, /data-subdivide-map-action-done/);
+assert.match(desk, /data-subdivide-map-action-cancel/);
+assert.doesNotMatch(desk, /ESC clears|Esc clears/);
 assert.doesNotMatch(desk, /drainage sizing UI|pond sizing UI/i);
-assert.match(desk, /not pond volume|not a sized pond|not sized from/i);
+assert.match(desk, /not pond volume|not a sized pond|not sized from|detention volume stays Unresolved/i);
 assert.doesNotMatch(desk, /native-ios/);
 
 const conceptLib = readFileSync(

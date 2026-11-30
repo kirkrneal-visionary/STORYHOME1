@@ -157,6 +157,7 @@
     "scripts/test-subdivide-wiring.ts",
     "scripts/test-subdivide-stage3.ts",
     "scripts/test-subdivide-stage4.ts",
-    "scripts/test-subdivide-stage5.ts"
+    "scripts/test-subdivide-stage5.ts",
+    "scripts/test-subdivide-sheet-ui.ts"
   ]
 }
