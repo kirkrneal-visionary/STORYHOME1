@@ -174,6 +174,7 @@
     "test:subdivide-wiring": "node --import ./scripts/story-ts-alias.mjs --experimental-strip-types scripts/test-subdivide-wiring.ts",
     "test:subdivide-stage3": "node --import ./scripts/story-ts-alias.mjs --experimental-strip-types scripts/test-subdivide-stage3.ts",
     "test:subdivide-stage4": "node --import ./scripts/story-ts-alias.mjs --experimental-strip-types scripts/test-subdivide-stage4.ts",
+    "test:subdivide-stage5": "node --import ./scripts/story-ts-alias.mjs --experimental-strip-types scripts/test-subdivide-stage5.ts",
     "test:research-workspace": "node scripts/test-research-workspace.mjs",
     "test:research-map-engine": "node --experimental-strip-types scripts/test-research-map-engine.ts",
     "test:upright-buildings": "node --import ./scripts/story-ts-alias.mjs --experimental-strip-types scripts/test-upright-buildings.ts",

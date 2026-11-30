@@ -29,6 +29,7 @@ import {
   type SubdivideSiteContext,
 } from "@/components/broker/intelligence/ShiSubdivideDesk";
 import {
+  shiCorridorsParcelLocation,
   shiEnvironmentAtPoint,
   shiFloodAtPoint,
   shiGetProperty,
@@ -56,9 +57,11 @@ import {
   type SubdivideCommercialAllocation,
   type SubdivideConceptBundle,
   type SubdivideConceptPresentation,
+  type SubdivideConceptSiteInputs,
   type SubdivideDevGoal,
   type SubdividePriorities,
 } from "@/lib/shi/subdivide-concept";
+import type { SubdivideHonestyTag } from "@/lib/shi/subdivide-honesty";
 import {
   EAST_TEXAS_CENTER,
   EAST_TEXAS_DEFAULT_ZOOM,
@@ -2623,6 +2626,80 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       setDrawWarn("");
     }
 
+    function buildSubdivideSiteInputs(): SubdivideConceptSiteInputs | null {
+      const ctx = subdivideSiteContext;
+      if (!ctx || ctx.loading) {
+        // Still generate with whatever is known; hydro will mark Unresolved.
+      }
+      const atlasIn =
+        ctx?.atlas24h10yrIn != null && Number.isFinite(Number(ctx.atlas24h10yrIn))
+          ? Number(ctx.atlas24h10yrIn)
+          : null;
+      const terrain: SubdivideConceptSiteInputs["terrain"] =
+        ctx?.terrainMeanSlopePct != null &&
+        ctx.terrainReliefFt != null &&
+        ctx.terrainAspect
+          ? {
+              source: "usgs-3dep",
+              honesty: "Calculated",
+              meanSlopePct: ctx.terrainMeanSlopePct,
+              maxSlopePct: ctx.terrainMaxSlopePct ?? ctx.terrainMeanSlopePct,
+              reliefFt: ctx.terrainReliefFt,
+              minFt: ctx.terrainMinFt ?? 0,
+              maxFt: ctx.terrainMaxFt ?? ctx.terrainReliefFt,
+              meanFt: ctx.terrainMeanFt ?? ctx.terrainReliefFt / 2,
+              aspectSummary: ctx.terrainAspect,
+              visualExaggerationUsed: false,
+            }
+          : null;
+      const roads: SubdivideConceptSiteInputs["roads"] =
+        ctx?.mappedRoadFrontageFt != null
+          ? {
+              roads: (ctx.mappedRoadRoutes ?? "")
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean)
+                .map((routeId) => ({
+                  routeId,
+                  approxFrontageFt: ctx.mappedRoadFrontageFt ?? 0,
+                  aadt: null,
+                })),
+              totalApproxFrontageFt: ctx.mappedRoadFrontageFt,
+              honesty: "Observed",
+              note: "Observed mapped TxDOT/corridor frontage — not legal access or driveway permit.",
+            }
+          : null;
+      const asTag = (t: string | null | undefined): SubdivideHonestyTag | null => {
+        if (
+          t === "Observed" ||
+          t === "Calculated" ||
+          t === "Assumption" ||
+          t === "Unknown" ||
+          t === "Unresolved"
+        ) {
+          return t;
+        }
+        return null;
+      };
+      return {
+        terrain,
+        roads,
+        hydro: {
+          hydgrp: ctx?.soilsHydgrp ?? null,
+          hydgrpHonesty: asTag(ctx?.soilsHonestyTag) ?? (ctx?.soilsHydgrp ? "Observed" : null),
+          nlcdClass: ctx?.nlcdClass ?? null,
+          nlcdImperviousPct: ctx?.nlcdImpervious ?? null,
+          nlcdHonesty: asTag(ctx?.nlcdHonestyTag) ?? (ctx?.nlcdLabel ? "Observed" : null),
+          atlasDepthIn: atlasIn,
+          atlasAriYr: 10,
+          atlasDuration: "24-hr",
+          atlasHonesty: asTag(ctx?.atlasHonestyTag) ?? (atlasIn != null ? "Observed" : null),
+          offsiteAcres: null,
+          cnOverride: null,
+        },
+      };
+    }
+
     function handleSubdivideGenerate() {
       const result = generateSubdivideConcepts({
         parcels: subdivideParcels.map((p) => ({
@@ -2636,6 +2713,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         goal: subdivideGoal,
         commercial: subdivideCommercial,
         priorities: subdividePriorities,
+        site: buildSubdivideSiteInputs(),
       });
       if ("error" in result) {
         setSubdivideConceptError(result.error);
@@ -2881,44 +2959,120 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         .catch(() => {
           if (!cancelled) setSubdivideEnvironment(null);
         });
-      setSubdivideSiteContext({
-        soilsHydgrp: null,
-        soilsHonesty: null,
-        atlas24h10yrIn: null,
-        atlasHonesty: null,
-        nlcdLabel: null,
-        nlcdImpervious: null,
-        nlcdHonesty: null,
+      const emptyCtx = {
+        soilsHydgrp: null as string | null,
+        soilsHonesty: null as string | null,
+        soilsHonestyTag: null as string | null,
+        atlas24h10yrIn: null as string | null,
+        atlasHonesty: null as string | null,
+        atlasHonestyTag: null as string | null,
+        nlcdLabel: null as string | null,
+        nlcdClass: null as number | null,
+        nlcdImpervious: null as number | null,
+        nlcdHonesty: null as string | null,
+        nlcdHonestyTag: null as string | null,
+        terrainMeanSlopePct: null as number | null,
+        terrainMaxSlopePct: null as number | null,
+        terrainReliefFt: null as number | null,
+        terrainMinFt: null as number | null,
+        terrainMaxFt: null as number | null,
+        terrainMeanFt: null as number | null,
+        terrainAspect: null as string | null,
+        terrainHonesty: null as string | null,
+        mappedRoadFrontageFt: null as number | null,
+        mappedRoadRoutes: null as string | null,
+        mappedRoadHonesty: null as string | null,
         loading: true,
-      });
+      };
+      setSubdivideSiteContext(emptyCtx);
+
+      // Prefer a parcel with real CAD rings (not pin stub) for 3DEP / TxDOT.
+      const primary =
+        subdivideParcels.find((p) => {
+          const ring =
+            p.geometry.type === "Polygon"
+              ? p.geometry.coordinates[0]
+              : p.geometry.coordinates[0]?.[0];
+          if (!ring || ring.length < 4) return false;
+          const lngs = ring.map((c) => c[0]!);
+          const span = Math.max(...lngs) - Math.min(...lngs);
+          return span > 0.0002 || p.legalAcreage != null;
+        }) ?? subdivideParcels[0] ?? null;
+      const terrainGeo = primary?.geometry ?? null;
+
       void Promise.allSettled([
         shiSubdivideSoils({ countyFips, lat, lng }),
         shiSubdivideAtlas14({ countyFips, lat, lng }),
         shiSubdivideNlcd({ countyFips, lat, lng }),
-      ]).then(([soilsR, atlasR, nlcdR]) => {
+        terrainGeo
+          ? fetch("/api/map/lidar/parcel", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(terrainGeo),
+            }).then(async (res) =>
+              res.ok ? ((await res.json()) as ResearchParcelTerrainStats) : null,
+            )
+          : Promise.resolve(null),
+        primary?.propId && (primary.countyFips || countyFips)
+          ? shiCorridorsParcelLocation({
+              propId: primary.propId,
+              source: primary.source,
+              countyFips: primary.countyFips || countyFips,
+              lat: primary.centroidLat ?? lat,
+              lng: primary.centroidLng ?? lng,
+            })
+          : Promise.resolve(null),
+      ]).then(([soilsR, atlasR, nlcdR, terrainR, roadsR]) => {
         if (cancelled) return;
         const soils = soilsR.status === "fulfilled" ? soilsR.value.soils : null;
         const atlas =
           atlasR.status === "fulfilled" ? atlasR.value.atlas14 : null;
         const nlcd = nlcdR.status === "fulfilled" ? nlcdR.value.nlcd : null;
+        const terrain =
+          terrainR.status === "fulfilled" ? terrainR.value : null;
+        const roadsBody =
+          roadsR.status === "fulfilled" ? roadsR.value : null;
+        const intel = roadsBody?.intel ?? null;
         setSubdivideSiteContext({
           soilsHydgrp: soils?.dominantHydgrp ?? null,
           soilsHonesty: soils?.honestyDetail ?? null,
+          soilsHonestyTag: soils?.honesty ?? null,
           atlas24h10yrIn:
             atlas?.depth24hIn?.["10"] != null
               ? String(atlas.depth24hIn["10"])
               : null,
           atlasHonesty: atlas?.honestyDetail ?? null,
+          atlasHonestyTag: atlas?.honesty ?? null,
           nlcdLabel: nlcd?.landCoverLabel ?? null,
+          nlcdClass: nlcd?.landCoverClass ?? null,
           nlcdImpervious: nlcd?.imperviousPct ?? null,
           nlcdHonesty: nlcd?.honestyDetail ?? null,
+          nlcdHonestyTag: nlcd?.honesty ?? null,
+          terrainMeanSlopePct: terrain?.meanSlopePct ?? null,
+          terrainMaxSlopePct: terrain?.maxSlopePct ?? null,
+          terrainReliefFt: terrain?.reliefFt ?? null,
+          terrainMinFt: terrain?.minFt ?? null,
+          terrainMaxFt: terrain?.maxFt ?? null,
+          terrainMeanFt: terrain?.meanFt ?? null,
+          terrainAspect: terrain?.aspectSummary ?? null,
+          terrainHonesty:
+            terrain?.honesty ??
+            "Mapped elevation — not a survey. Visual exaggeration never in math.",
+          mappedRoadFrontageFt: intel?.totalApproxFrontageFt ?? null,
+          mappedRoadRoutes: intel?.roads?.length
+            ? intel.roads
+                .slice(0, 4)
+                .map((r) => r.routeId)
+                .join(", ")
+            : null,
+          mappedRoadHonesty: intel ? "Observed" : null,
           loading: false,
         });
       });
       return () => {
         cancelled = true;
       };
-    }, [tool, subdividePin]);
+    }, [tool, subdividePin, subdivideParcels]);
 
     function removeActiveFrame() {
       if (!activeFrameId) return;
