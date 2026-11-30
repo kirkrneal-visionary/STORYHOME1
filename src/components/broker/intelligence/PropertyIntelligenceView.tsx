@@ -1981,7 +1981,9 @@ export function PropertyIntelligenceView({
       >
           {searchOpen ? researchSearch : null}
           {subdivideActive && subdivideDesk ? (
-            sheetCompact && !subdivideMapAction ? (
+            layout === "sheet" &&
+            sheetSnap === "collapsed" &&
+            !subdivideMapAction ? (
               <ShiSubdivideDesk {...subdivideDesk} compact />
             ) : (
               <div data-sheet-detail data-research-subdivide-panel className="space-y-3">
