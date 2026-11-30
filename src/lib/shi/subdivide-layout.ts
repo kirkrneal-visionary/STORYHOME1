@@ -513,8 +513,19 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   const siteDiag = Math.hypot(siteW, siteH);
   const center = centroidLocal(ringsL);
 
-  // Frontage edge
-  let frontage = longestEdgeLocal(ringsL);
+  // Candidate frontage edges (longest first) — try each until commercial fits
+  const edgeCandidates: Array<{ a: Vec; b: Vec; length: number }> = [];
+  for (const ring of ringsL) {
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i]!;
+      const b = ring[(i + 1) % ring.length]!;
+      const L = len(sub(b, a));
+      if (L >= 20) edgeCandidates.push({ a, b, length: L });
+    }
+  }
+  edgeCandidates.sort((a, b) => b.length - a.length);
+
+  let frontage = edgeCandidates[0] ?? longestEdgeLocal(ringsL);
   let frontageHonesty: SubdivideHonestyTag = "Assumption";
   if (
     commercial.mode === "frontage" &&
@@ -536,7 +547,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     frontageHonesty = "Observed";
   } else if (goal === "mixed" || goal === "commercial") {
     assumptions.push(
-      "Commercial frontage uses the longest parent edge (Assumption) — not a driveway permit.",
+      "Commercial frontage uses a long parent edge (Assumption) — not a driveway permit.",
     );
   }
   void frontageHonesty;
@@ -695,43 +706,76 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     goal,
     commercial,
   );
-  if (commercialTarget > 0 && frontage.length > 10) {
+  if (commercialTarget > 0) {
     let placed = false;
-    const maxDepth = Math.min(
-      siteDiag * 0.4,
-      Math.max(
-        36,
-        (commercialTarget * SQ_M_PER_ACRE) / Math.max(20, frontage.length),
-      ),
-    );
-    for (const depthM of [maxDepth, maxDepth * 0.75, maxDepth * 0.55, 40, 28]) {
-      const inset = Math.min(12, frontage.length * 0.04);
-      const a = add(frontage.a, scale(edgeDir, inset));
-      const b = add(frontage.b, scale(edgeDir, -inset));
-      const stripLocal = [
-        add(a, scale(inward, 4)),
-        add(b, scale(inward, 4)),
-        add(b, scale(inward, depthM)),
-        add(a, scale(inward, depthM)),
-      ];
-      const stripLL = stripLocal.map((p) => toLatLng(frame, p));
-      if (!allCornersInside(rings, stripLL)) continue;
-      const acres = acresOfRing(stripLL);
-      commercialAcres = acres;
-      commercialLotCount = 1;
-      features.push(
-        polyFeature(stripLL, {
-          kind: "commercial_lot",
-          id: "C1",
-          label: `C1 · ${acres.toFixed(2)} ac`,
-          acres: Number(acres.toFixed(4)),
-          honesty: "Calculated",
-          altId,
-        }),
+    const edgesToTry =
+      frontageHonesty === "Observed" && frontage
+        ? [frontage]
+        : edgeCandidates.slice(0, 8);
+    for (const edge of edgesToTry) {
+      const eDir = norm(sub(edge.b, edge.a));
+      const mid = scale(add(edge.a, edge.b), 0.5);
+      let inDir = norm(sub(center, mid));
+      if (Math.abs(inDir.x * eDir.x + inDir.y * eDir.y) > 0.92) {
+        const n = perp(eDir);
+        inDir =
+          n.x * (center.x - mid.x) + n.y * (center.y - mid.y) >= 0
+            ? n
+            : scale(n, -1);
+      }
+      const maxDepth = Math.min(
+        siteDiag * 0.35,
+        Math.max(
+          28,
+          (commercialTarget * SQ_M_PER_ACRE) / Math.max(20, edge.length),
+        ),
       );
-      occupied.push(stripLL);
-      placed = true;
-      break;
+      for (const depthM of [
+        maxDepth,
+        maxDepth * 0.7,
+        maxDepth * 0.5,
+        36,
+        24,
+        16,
+      ]) {
+        const inset = Math.min(14, edge.length * 0.06);
+        const a = add(edge.a, scale(eDir, inset));
+        const b = add(edge.b, scale(eDir, -inset));
+        // Keep strip shorter than full edge when needed
+        for (const spanFrac of [1, 0.7, 0.5]) {
+          const span = edge.length * spanFrac - inset * 2;
+          if (span < 24) continue;
+          const a2 = a;
+          const b2 = add(a, scale(eDir, span));
+          const stripLocal = [
+            add(a2, scale(inDir, 3)),
+            add(b2, scale(inDir, 3)),
+            add(b2, scale(inDir, depthM)),
+            add(a2, scale(inDir, depthM)),
+          ];
+          const stripLL = stripLocal.map((p) => toLatLng(frame, p));
+          if (!allCornersInside(rings, stripLL)) continue;
+          const acres = acresOfRing(stripLL);
+          if (acres < 0.25) continue;
+          commercialAcres = acres;
+          commercialLotCount = 1;
+          features.push(
+            polyFeature(stripLL, {
+              kind: "commercial_lot",
+              id: "C1",
+              label: `C1 · ${acres.toFixed(2)} ac`,
+              acres: Number(acres.toFixed(4)),
+              honesty: "Calculated",
+              altId,
+            }),
+          );
+          occupied.push(stripLL);
+          placed = true;
+          break;
+        }
+        if (placed) break;
+      }
+      if (placed) break;
     }
     if (!placed) {
       gaps.push(
