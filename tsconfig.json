@@ -153,6 +153,7 @@
     "scripts/test-county-stories-viewer.ts",
     "scripts/test-home-draw-map.ts",
     "scripts/test-trec-lookup.ts",
-    "scripts/test-upright-buildings.ts"
+    "scripts/test-upright-buildings.ts",
+    "scripts/test-subdivide-wiring.ts"
   ]
 }
