@@ -98,6 +98,13 @@ struct ResearchMapView: UIViewRepresentable {
     map.showsUserLocation = false
     map.logoView.isHidden = false
     map.attributionButton.isHidden = false
+    // Match web Google launch-7 ceiling (MAP_GOOGLE_PRECISION_MAX_ZOOM = 20).
+    // Beyond source maxzoom MapLibre overscales last good tiles instead of
+    // requesting empty z21+ → style background #f8f4f0 (Kirk “map goes white”).
+    map.maximumZoomLevel = 20
+    map.minimumZoomLevel = 3
+    // Prefer dark void over cream background flash while tiles settle.
+    map.backgroundColor = UIColor(red: 11 / 255, green: 13 / 255, blue: 17 / 255, alpha: 1)
     // East Texas desk — approximate launch-7 corridor center.
     map.setCenter(
       CLLocationCoordinate2D(latitude: 30.85, longitude: -94.95),
@@ -172,8 +179,6 @@ struct ResearchMapView: UIViewRepresentable {
     private var pendingTool: ResearchMapTool = .hand
     private var pendingMeasure = ResearchMeasureSnapshot(points: [], tip: nil)
     private var pendingDraw: [CLLocationCoordinate2D] = []
-    /// Zoom when 3D was enabled — View height adjusts relative to this (web viewHeightAdjust).
-    private var terrainBaseZoom: Double?
     private var terrainMeshWired = false
     private var firstTerrainEnable = true
     private var loadWatch: Timer?
@@ -372,6 +377,7 @@ struct ResearchMapView: UIViewRepresentable {
         coords.append(tip)
       }
 
+      // Geometry only — do not fitBounds / setCenter / setCamera on vertex changes.
       if let source = style.source(withIdentifier: measureSourceId) as? MLNShapeSource {
         if coords.count >= 2 {
           var line = coords
@@ -405,9 +411,6 @@ struct ResearchMapView: UIViewRepresentable {
       map.isPitchEnabled = on
       map.isRotateEnabled = on
       if on {
-        if terrainBaseZoom == nil {
-          terrainBaseZoom = map.zoomLevel
-        }
         // Web reliefFor3dApply: first enable stays natural until mesh exists.
         let appliedExaggeration: Double
         if firstTerrainEnable {
@@ -423,24 +426,19 @@ struct ResearchMapView: UIViewRepresentable {
         applyHillshade(visible: pendingBasemap != .satellite, exaggeration: appliedExaggeration)
 
         // View height → camera pitch only (never land elevation).
+        // Web: pitch only — never snap zoom; leave the desk where the user put it.
+        // (A prior zoom nudge fought Measure taps: every vertex add re-ran
+        // updateUIView → applyTerrain3D → auto zoom-out / jump.)
         let pitch = cameraPitch(viewHeight: viewHeight)
         if abs(map.camera.pitch - pitch) > 1.5 {
           let camera = map.camera
           camera.pitch = pitch
-          map.setCamera(camera, animated: true)
-        }
-
-        // View height → zoom nudge from the 3D entry zoom (web viewHeightAdjust).
-        let zoomDelta = (0.5 - viewHeight) * 1.1
-        let targetZoom = max(8, min(17, (terrainBaseZoom ?? map.zoomLevel) + zoomDelta))
-        if abs(map.zoomLevel - targetZoom) > 0.08 {
-          map.setCenter(map.centerCoordinate, zoomLevel: targetZoom, animated: true)
+          map.setCamera(camera, animated: false)
         }
       } else {
         disableTerrainIfPossible(on: map)
         publishTerrainMesh(false)
         applyHillshade(visible: false, exaggeration: 1)
-        terrainBaseZoom = nil
         firstTerrainEnable = true
         if map.camera.pitch > 2 {
           let camera = map.camera

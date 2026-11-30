@@ -28,6 +28,7 @@
         "https://www.storyhome.app/api/map/launch7/imagery/{z}/{x}/{y}"
       ],
       "tileSize": 256,
+      "maxzoom": 20,
       "attribution": "© Story Home imagery pipeline"
     },
     "story-lidar-dem": {
@@ -53,7 +54,7 @@
     {
       "id": "background",
       "type": "background",
-      "paint": { "background-color": "#f8f4f0" }
+      "paint": { "background-color": "#0b0d11" }
     },
     {
       "id": "streets-raster",
