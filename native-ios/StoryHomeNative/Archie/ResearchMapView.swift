@@ -46,6 +46,8 @@ struct ResearchMeasureSnapshot: Equatable {
 struct ResearchMapView: UIViewRepresentable {
   var onParcelPicked: (ParcelPick) -> Void
   var cameraFocus: CameraFocus?
+  /// Session restore applied in makeUIView / when style is ready — never flash corridor default over it.
+  var restoredCamera: CameraFocus? = nil
   var selectedPropId: String?
   var basemap: ResearchBasemap
   var showParcels: Bool
@@ -56,6 +58,11 @@ struct ResearchMapView: UIViewRepresentable {
   var viewHeight: Double
   var locateRequestID: Int
   var styleReloadID: Int
+  /// Bumped to present MapLibre’s required attribution sheet (overflow “Map credits”).
+  var creditsRequestID: Int = 0
+  /// Top-right compass sits below the workspace bar (safe area + bar + gap).
+  var compassTopMargin: CGFloat = 96
+  var compassTrailingMargin: CGFloat = 12
   /// When false, UIKit map stops eating taps (account drawer reveal strip).
   var mapInteractionsEnabled: Bool = true
   var activeTool: ResearchMapTool = .hand
@@ -65,6 +72,7 @@ struct ResearchMapView: UIViewRepresentable {
   var onLoadStateChange: ((ResearchMapLoadState) -> Void)?
   /// True when DEM mesh (`setTerrain`) wired; false means pitch-only presentation.
   var onTerrainMeshChange: ((Bool) -> Void)?
+  var onCameraIdle: ((CameraFocus) -> Void)?
   var onMeasureTap: ((CLLocationCoordinate2D) -> Void)?
   var onDrawPolygonSealed: (([CLLocationCoordinate2D]) -> Void)?
   var onDrawInProgress: (([CLLocationCoordinate2D]) -> Void)?
@@ -79,6 +87,22 @@ struct ResearchMapView: UIViewRepresentable {
     let latitude: Double
     let longitude: Double
     let zoom: Double
+    var bearing: Double = 0
+    var pitch: Double = 0
+
+    init(
+      latitude: Double,
+      longitude: Double,
+      zoom: Double,
+      bearing: Double = 0,
+      pitch: Double = 0
+    ) {
+      self.latitude = latitude
+      self.longitude = longitude
+      self.zoom = zoom
+      self.bearing = bearing
+      self.pitch = pitch
+    }
   }
 
   func makeCoordinator() -> Coordinator {
@@ -86,6 +110,7 @@ struct ResearchMapView: UIViewRepresentable {
       onParcelPicked: onParcelPicked,
       onLoadStateChange: onLoadStateChange,
       onTerrainMeshChange: onTerrainMeshChange,
+      onCameraIdle: onCameraIdle,
       onMeasureTap: onMeasureTap,
       onDrawPolygonSealed: onDrawPolygonSealed,
       onDrawInProgress: onDrawInProgress
@@ -96,8 +121,12 @@ struct ResearchMapView: UIViewRepresentable {
     let map = MLNMapView(frame: .zero)
     map.delegate = context.coordinator
     map.showsUserLocation = false
-    map.logoView.isHidden = false
-    map.attributionButton.isHidden = false
+    // Credits live in overflow “Map credits” (same MapLibre sheet) so the
+    // bottom i / logo do not fight MAP|TOOLS|DESK or the home indicator.
+    map.logoView.isHidden = true
+    map.attributionButton.isHidden = true
+    map.compassViewPosition = .topRight
+    map.compassViewMargins = CGPoint(x: compassTrailingMargin, y: compassTopMargin)
     // Match web Google launch-7 ceiling (MAP_GOOGLE_PRECISION_MAX_ZOOM = 20).
     // Beyond source maxzoom MapLibre overscales last good tiles instead of
     // requesting empty z21+ → cream/white void.
@@ -107,12 +136,21 @@ struct ResearchMapView: UIViewRepresentable {
     map.prefetchesTiles = true
     // Prefer dark void over cream background flash while tiles settle.
     map.backgroundColor = UIColor(red: 11 / 255, green: 13 / 255, blue: 17 / 255, alpha: 1)
-    // East Texas desk — approximate launch-7 corridor center.
-    map.setCenter(
-      CLLocationCoordinate2D(latitude: 30.85, longitude: -94.95),
-      zoomLevel: 10,
-      animated: false
-    )
+    if let restore = restoredCamera {
+      // Restore first — do not paint the corridor default over session camera.
+      context.coordinator.applyCamera(restore, on: map, animated: false)
+      context.coordinator.lastFocus = restore
+      context.coordinator.appliedRestoredCamera = true
+      context.coordinator.pendingRestoredCamera = nil
+    } else {
+      // East Texas desk — approximate launch-7 corridor center (cold start only).
+      map.setCenter(
+        CLLocationCoordinate2D(latitude: 30.85, longitude: -94.95),
+        zoomLevel: 10,
+        animated: false
+      )
+      context.coordinator.pendingRestoredCamera = restoredCamera
+    }
     context.coordinator.mapView = map
     context.coordinator.loadBundledStyle(on: map)
     context.coordinator.installGestures(on: map)
@@ -124,10 +162,12 @@ struct ResearchMapView: UIViewRepresentable {
     context.coordinator.onParcelPicked = onParcelPicked
     context.coordinator.onLoadStateChange = onLoadStateChange
     context.coordinator.onTerrainMeshChange = onTerrainMeshChange
+    context.coordinator.onCameraIdle = onCameraIdle
     context.coordinator.onMeasureTap = onMeasureTap
     context.coordinator.onDrawPolygonSealed = onDrawPolygonSealed
     context.coordinator.onDrawInProgress = onDrawInProgress
     map.isUserInteractionEnabled = mapInteractionsEnabled
+    map.compassViewMargins = CGPoint(x: compassTrailingMargin, y: compassTopMargin)
     context.coordinator.applyBasemap(basemap)
     context.coordinator.applyParcelsVisible(showParcels)
     context.coordinator.applySelection(selectedPropId)
@@ -145,18 +185,27 @@ struct ResearchMapView: UIViewRepresentable {
       context.coordinator.reloadStyle(on: map)
     }
 
+    // Late restore if makeUIView ran before session hydrate finished.
+    if let restore = restoredCamera, !context.coordinator.appliedRestoredCamera {
+      context.coordinator.applyCamera(restore, on: map, animated: false)
+      context.coordinator.lastFocus = restore
+      context.coordinator.appliedRestoredCamera = true
+      context.coordinator.pendingRestoredCamera = nil
+    }
+
     if let focus = cameraFocus, focus != context.coordinator.lastFocus {
       context.coordinator.lastFocus = focus
-      map.setCenter(
-        CLLocationCoordinate2D(latitude: focus.latitude, longitude: focus.longitude),
-        zoomLevel: focus.zoom,
-        animated: true
-      )
+      context.coordinator.applyCamera(focus, on: map, animated: true)
     }
 
     if locateRequestID != context.coordinator.lastLocateRequestID {
       context.coordinator.lastLocateRequestID = locateRequestID
       context.coordinator.locateUser()
+    }
+
+    if creditsRequestID != context.coordinator.lastCreditsRequestID {
+      context.coordinator.lastCreditsRequestID = creditsRequestID
+      context.coordinator.showMapCredits()
     }
   }
 
@@ -164,14 +213,18 @@ struct ResearchMapView: UIViewRepresentable {
     var onParcelPicked: (ParcelPick) -> Void
     var onLoadStateChange: ((ResearchMapLoadState) -> Void)?
     var onTerrainMeshChange: ((Bool) -> Void)?
+    var onCameraIdle: ((CameraFocus) -> Void)?
     var onMeasureTap: ((CLLocationCoordinate2D) -> Void)?
     var onDrawPolygonSealed: (([CLLocationCoordinate2D]) -> Void)?
     var onDrawInProgress: (([CLLocationCoordinate2D]) -> Void)?
     weak var mapView: MLNMapView?
     var lastFocus: CameraFocus?
     var lastLocateRequestID = 0
+    var lastCreditsRequestID = 0
     var lastStyleReloadID = 0
     var styleReady = false
+    var pendingRestoredCamera: CameraFocus?
+    var appliedRestoredCamera = false
     private var pendingBasemap: ResearchBasemap = .street
     private var pendingParcels = true
     private var pendingSelection: String?
@@ -183,6 +236,7 @@ struct ResearchMapView: UIViewRepresentable {
     private var pendingDraw: [CLLocationCoordinate2D] = []
     private var terrainMeshWired = false
     private var firstTerrainEnable = true
+    private var suppressCameraIdle = false
     private var loadWatch: Timer?
     private var tapRecognizer: UITapGestureRecognizer?
     private var drawPan: UIPanGestureRecognizer?
@@ -208,6 +262,7 @@ struct ResearchMapView: UIViewRepresentable {
       onParcelPicked: @escaping (ParcelPick) -> Void,
       onLoadStateChange: ((ResearchMapLoadState) -> Void)?,
       onTerrainMeshChange: ((Bool) -> Void)?,
+      onCameraIdle: ((CameraFocus) -> Void)?,
       onMeasureTap: ((CLLocationCoordinate2D) -> Void)?,
       onDrawPolygonSealed: (([CLLocationCoordinate2D]) -> Void)?,
       onDrawInProgress: (([CLLocationCoordinate2D]) -> Void)?
@@ -215,9 +270,44 @@ struct ResearchMapView: UIViewRepresentable {
       self.onParcelPicked = onParcelPicked
       self.onLoadStateChange = onLoadStateChange
       self.onTerrainMeshChange = onTerrainMeshChange
+      self.onCameraIdle = onCameraIdle
       self.onMeasureTap = onMeasureTap
       self.onDrawPolygonSealed = onDrawPolygonSealed
       self.onDrawInProgress = onDrawInProgress
+    }
+
+    func applyCamera(_ focus: CameraFocus, on map: MLNMapView, animated: Bool) {
+      suppressCameraIdle = true
+      map.setCenter(
+        CLLocationCoordinate2D(latitude: focus.latitude, longitude: focus.longitude),
+        zoomLevel: focus.zoom,
+        direction: focus.bearing,
+        animated: animated
+      )
+      let camera = map.camera
+      camera.pitch = CGFloat(focus.pitch)
+      map.setCamera(camera, animated: animated)
+      DispatchQueue.main.async { [weak self] in
+        self?.suppressCameraIdle = false
+      }
+    }
+
+    func showMapCredits() {
+      guard let map = mapView else { return }
+      map.showAttribution(map)
+    }
+
+    func mapView(_ mapView: MLNMapView, regionDidChangeAnimated animated: Bool) {
+      guard !suppressCameraIdle else { return }
+      let focus = CameraFocus(
+        latitude: mapView.centerCoordinate.latitude,
+        longitude: mapView.centerCoordinate.longitude,
+        zoom: mapView.zoomLevel,
+        bearing: mapView.direction,
+        pitch: Double(mapView.camera.pitch)
+      )
+      lastFocus = focus
+      onCameraIdle?(focus)
     }
 
     func installGestures(on map: MLNMapView) {
@@ -283,6 +373,12 @@ struct ResearchMapView: UIViewRepresentable {
         exaggeration: pendingExaggeration,
         viewHeight: pendingViewHeight
       )
+      if let restore = pendingRestoredCamera, !appliedRestoredCamera {
+        applyCamera(restore, on: mapView, animated: false)
+        lastFocus = restore
+        appliedRestoredCamera = true
+        pendingRestoredCamera = nil
+      }
       publishLoadState(.ready)
     }
 
