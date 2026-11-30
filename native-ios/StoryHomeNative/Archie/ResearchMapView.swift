@@ -100,9 +100,11 @@ struct ResearchMapView: UIViewRepresentable {
     map.attributionButton.isHidden = false
     // Match web Google launch-7 ceiling (MAP_GOOGLE_PRECISION_MAX_ZOOM = 20).
     // Beyond source maxzoom MapLibre overscales last good tiles instead of
-    // requesting empty z21+ → style background #f8f4f0 (Kirk “map goes white”).
+    // requesting empty z21+ → cream/white void.
     map.maximumZoomLevel = 20
     map.minimumZoomLevel = 3
+    // Prefetch neighbors so close zoom fills faster / fewer white flashes.
+    map.prefetchesTiles = true
     // Prefer dark void over cream background flash while tiles settle.
     map.backgroundColor = UIColor(red: 11 / 255, green: 13 / 255, blue: 17 / 255, alpha: 1)
     // East Texas desk — approximate launch-7 corridor center.

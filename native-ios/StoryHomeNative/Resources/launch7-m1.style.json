@@ -28,6 +28,7 @@
         "https://www.storyhome.app/api/map/launch7/imagery/{z}/{x}/{y}"
       ],
       "tileSize": 256,
+      "minzoom": 0,
       "maxzoom": 20,
       "attribution": "© Story Home imagery pipeline"
     },

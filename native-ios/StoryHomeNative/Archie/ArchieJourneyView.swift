@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// Archie hub — Research · Market Study · Prospect tiles stay visible.
+/// Archie hub — Research map is live full-bleed; Market Study / Prospect keep module tiles.
 /// Logo / dock already open Research; tiles switch destinations without a mode stack.
 ///
-/// Research map is edge-to-edge under translucent tiles (no opaque header/footer band).
+/// Web `ShiWorkspace`: ArchieModuleTiles are hidden while Research is live
+/// (`inLiveWorkspace`). Native matches — no Market Study / Prospect on map chrome.
 struct ArchieJourneyView: View {
   @Environment(AppNavigation.self) private var nav
   let openDrawer: () -> Void
@@ -11,20 +12,24 @@ struct ArchieJourneyView: View {
   @State private var pendingCamera: ResearchMapView.CameraFocus?
   @State private var researchCameraNonce = 0
 
-  /// Tile row height + paddings — Research workspace clears this so Back/search sit below tiles.
+  /// Tile row height + paddings — only applied when tiles are visible (non-Research).
   static let moduleTilesClearance: CGFloat = 58
+
+  private var showModuleTiles: Bool {
+    nav.archieModule != .research
+  }
 
   var body: some View {
     ZStack(alignment: .top) {
       // Keep Research mounted so parcel selection, desk, housing, and terrain
       // sliders survive Market Study / Prospect visits (web session continuity).
       ResearchWorkspaceView(
-        openDrawer: openDrawer,
         onOpenMarketStudy: { nav.archieModule = .marketStudy },
         onOpenProspect: { nav.archieModule = .prospect },
         externalCameraFocus: pendingCamera,
         externalCameraNonce: researchCameraNonce,
-        topChromeClearance: Self.moduleTilesClearance
+        // Research: no tile strip — workspace bar sits in the thin translucent overlay.
+        topChromeClearance: 0
       )
       .opacity(nav.archieModule == .research ? 1 : 0)
       .allowsHitTesting(nav.archieModule == .research)
@@ -37,7 +42,6 @@ struct ArchieJourneyView: View {
           researchCameraNonce += 1
           nav.archieModule = .research
         }
-        // Leave room for the floating module tiles.
         .padding(.top, Self.moduleTilesClearance)
       }
 
@@ -50,25 +54,27 @@ struct ArchieJourneyView: View {
         .padding(.top, Self.moduleTilesClearance)
       }
 
-      // Translucent strip — map shows through (no solid env0 header stealing stage).
-      ArchieModuleTiles(active: Binding(
-        get: { nav.archieModule },
-        set: { nav.archieModule = $0 }
-      ))
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
-        .background(
-          LinearGradient(
-            colors: [
-              StoryHomeColors.env0.opacity(0.55),
-              StoryHomeColors.env0.opacity(0.18),
-              Color.clear,
-            ],
-            startPoint: .top,
-            endPoint: .bottom
+      // Page tiles only on Market Study / Prospect — never over the live map.
+      if showModuleTiles {
+        ArchieModuleTiles(active: Binding(
+          get: { nav.archieModule },
+          set: { nav.archieModule = $0 }
+        ))
+          .padding(.horizontal, 12)
+          .padding(.top, 8)
+          .padding(.bottom, 6)
+          .background(
+            LinearGradient(
+              colors: [
+                StoryHomeColors.env0.opacity(0.55),
+                StoryHomeColors.env0.opacity(0.18),
+                Color.clear,
+              ],
+              startPoint: .top,
+              endPoint: .bottom
+            )
           )
-        )
+      }
     }
   }
 }

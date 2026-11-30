@@ -24,7 +24,8 @@ final class AppNavigation {
   /// Live marketplace toolbar state — survives leaving the Search tab.
   var marketLiveSearch: ListingSearch = ListingSearch()
   var drawerProgress: CGFloat = 0
-  /// Bumped before leaving Research (drawer Home / dock / Back) so the desk sheet dismisses first.
+  /// Bumped before leaving Research (drawer Home / dock) so the desk overlay dismisses first.
+  /// Research ‹ Back opens the county picker — it does not bump this epoch.
   var researchChromeEpoch: Int = 0
 
   var isPro: Bool = false
