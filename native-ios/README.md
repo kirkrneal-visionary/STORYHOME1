@@ -20,6 +20,7 @@ Web-parity slice on top of Research:
 12. Research sheet: Property | Area | Saved | Ask; Map / Tools (Hand · Measure · Draw) / Locate; Ownership / Values / Roads & traffic / Analysis / Sources from `/api/shi/*`
 13. MapLibre Map / Imagery / Hybrid + 3D pitch + DEM source (`/api/map/lidar/dem`); imagery source maxzoom 20 + dark void + tile prefetch; compass below header; attribution via overflow Map credits
 14. Research full-bleed shell: `MainTabShell` expands the Research stage under status bar + home indicator and clips only while the account drawer is open (kills env0 letterbox). Workspace chrome pads use window safe-area floors so Back|county and MAP|TOOLS|DESK stay clear. In-session Research restore lives on `AppNavigation.researchSession` (not force-quit).
+15. County select = one generation-keyed bounds fit (header/desk padding); launch-7 CAD outlines + “Polk County” labels always on Map/Imagery (independent of Parcels); OpenFreeMap planet country/state context at low zoom.
 
 Not a `WKWebView` wrapper of the website.
 

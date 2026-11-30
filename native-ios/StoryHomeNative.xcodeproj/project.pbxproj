@@ -25,6 +25,9 @@
 		35B96A0FF3BF4FA6A083A39B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 59D9B026982646A296CFD6FB /* Assets.xcassets */; };
 		00CA2684E86D46048DE76211 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 467FD2CA54F247A092BF3B15 /* PrivacyInfo.xcprivacy */; };
 		54746898766D4A84BD7F1B40 /* launch7-m1.style.json in Resources */ = {isa = PBXBuildFile; fileRef = ECFEE01D784D45C38FFE8AD2 /* launch7-m1.style.json */; };
+		SH84A001E0010000000002 /* launch7-admin-boundaries.geojson in Resources */ = {isa = PBXBuildFile; fileRef = SH84A001E0010000000001 /* launch7-admin-boundaries.geojson */; };
+		SH84A002E0020000000002 /* launch7-place-labels.geojson in Resources */ = {isa = PBXBuildFile; fileRef = SH84A002E0020000000001 /* launch7-place-labels.geojson */; };
+		SH84A003E0030000000002 /* launch7-county-labels.geojson in Resources */ = {isa = PBXBuildFile; fileRef = SH84A003E0030000000001 /* launch7-county-labels.geojson */; };
 		6FE96230165D40CA9A75498D /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 310FB08DC6E7482E9BC857B4 /* Supabase */; };
 		B5D75C8F9CB34AB8ACEF159A /* MapLibre in Frameworks */ = {isa = PBXBuildFile; productRef = EFE8BB2F121C433FB8DB375E /* MapLibre */; };
 		AA4A0101A11A1100000002 /* AppNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4A0101A11A1100000001 /* AppNavigation.swift */; };
@@ -66,6 +69,9 @@
 		BE6F4C7312F343B3801EBC61 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		467FD2CA54F247A092BF3B15 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		ECFEE01D784D45C38FFE8AD2 /* launch7-m1.style.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "launch7-m1.style.json"; sourceTree = "<group>"; };
+		SH84A001E0010000000001 /* launch7-admin-boundaries.geojson */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "launch7-admin-boundaries.geojson"; sourceTree = "<group>"; };
+		SH84A002E0020000000001 /* launch7-place-labels.geojson */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "launch7-place-labels.geojson"; sourceTree = "<group>"; };
+		SH84A003E0030000000001 /* launch7-county-labels.geojson */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "launch7-county-labels.geojson"; sourceTree = "<group>"; };
 		50C167EE917E45E790F2A1B4 /* Secrets.example.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.example.xcconfig; sourceTree = "<group>"; };
 		AA4A0101A11A1100000001 /* AppNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppNavigation.swift; sourceTree = "<group>"; };
 		AA4A0102A22A2200000001 /* OverlayHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverlayHeader.swift; sourceTree = "<group>"; };
@@ -214,6 +220,9 @@
 			isa = PBXGroup;
 			children = (
 				ECFEE01D784D45C38FFE8AD2 /* launch7-m1.style.json */,
+				SH84A001E0010000000001 /* launch7-admin-boundaries.geojson */,
+				SH84A002E0020000000001 /* launch7-place-labels.geojson */,
+				SH84A003E0030000000001 /* launch7-county-labels.geojson */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -324,6 +333,9 @@
 				35B96A0FF3BF4FA6A083A39B /* Assets.xcassets in Resources */,
 				00CA2684E86D46048DE76211 /* PrivacyInfo.xcprivacy in Resources */,
 				54746898766D4A84BD7F1B40 /* launch7-m1.style.json in Resources */,
+				SH84A001E0010000000002 /* launch7-admin-boundaries.geojson in Resources */,
+				SH84A002E0020000000002 /* launch7-place-labels.geojson in Resources */,
+				SH84A003E0030000000002 /* launch7-county-labels.geojson in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -45,9 +45,14 @@ struct ResearchMeasureSnapshot: Equatable {
 /// 3D DEM mesh uses Avaris MapLibre `MLNTerrain` against `story-lidar-dem`.
 struct ResearchMapView: UIViewRepresentable {
   var onParcelPicked: (ParcelPick) -> Void
-  var cameraFocus: CameraFocus?
+  /// One-shot camera move keyed by `generation`. Re-renders with the same id do nothing.
+  var cameraCommand: CameraCommand? = nil
   /// Session restore applied in makeUIView / when style is ready — never flash corridor default over it.
   var restoredCamera: CameraFocus? = nil
+  /// Edge padding for bounds fits (header + desk chrome). Desk open/close alone must not re-fit.
+  var cameraEdgePadding: UIEdgeInsets = .zero
+  /// Selected launch-7 county FIPS (e.g. "48373") — distinct outline; nil = none selected.
+  var selectedCountyFips: String? = nil
   var selectedPropId: String?
   var basemap: ResearchBasemap
   var showParcels: Bool
@@ -106,6 +111,18 @@ struct ResearchMapView: UIViewRepresentable {
     }
   }
 
+  /// Authoritative camera transition — applied once per `generation`.
+  struct CameraCommand: Equatable {
+    enum Payload: Equatable {
+      case center(CameraFocus)
+      case bounds(west: Double, south: Double, east: Double, north: Double)
+    }
+
+    let generation: Int
+    let payload: Payload
+    var animated: Bool = true
+  }
+
   func makeCoordinator() -> Coordinator {
     Coordinator(
       onParcelPicked: onParcelPicked,
@@ -132,7 +149,8 @@ struct ResearchMapView: UIViewRepresentable {
     // Beyond source maxzoom MapLibre overscales last good tiles instead of
     // requesting empty z21+ → cream/white void.
     map.maximumZoomLevel = 20
-    map.minimumZoomLevel = 3
+    // Global country context on the Esri underlay / OpenFreeMap planet overlays.
+    map.minimumZoomLevel = 1.5
     // Prefetch neighbors so close zoom fills faster / fewer white flashes.
     map.prefetchesTiles = true
     // Prefer dark void over cream background flash while tiles settle.
@@ -147,7 +165,7 @@ struct ResearchMapView: UIViewRepresentable {
       // East Texas desk — approximate launch-7 corridor center (cold start only).
       map.setCenter(
         CLLocationCoordinate2D(latitude: 30.85, longitude: -94.95),
-        zoomLevel: 10,
+        zoomLevel: 8.2,
         animated: false
       )
       context.coordinator.pendingRestoredCamera = restoredCamera
@@ -169,8 +187,11 @@ struct ResearchMapView: UIViewRepresentable {
     context.coordinator.onDrawInProgress = onDrawInProgress
     map.isUserInteractionEnabled = mapInteractionsEnabled
     map.compassViewMargins = CGPoint(x: compassTrailingMargin, y: compassTopMargin)
+    context.coordinator.cameraEdgePadding = cameraEdgePadding
+    // Basemap / parcels / overlays — never re-fit camera.
     context.coordinator.applyBasemap(basemap)
     context.coordinator.applyParcelsVisible(showParcels)
+    context.coordinator.applySelectedCounty(selectedCountyFips)
     context.coordinator.applySelection(selectedPropId)
     context.coordinator.applyTool(activeTool)
     context.coordinator.applyMeasure(points: measurePoints, tip: measureTip)
@@ -194,9 +215,12 @@ struct ResearchMapView: UIViewRepresentable {
       context.coordinator.pendingRestoredCamera = nil
     }
 
-    if let focus = cameraFocus, focus != context.coordinator.lastFocus {
-      context.coordinator.lastFocus = focus
-      context.coordinator.applyCamera(focus, on: map, animated: true)
+    // One authoritative transition per generation — desk open, style paint, or
+    // floating-point idle drift must not re-fly the last county center.
+    if let command = cameraCommand,
+      command.generation != context.coordinator.lastCameraGeneration
+    {
+      context.coordinator.applyCameraCommand(command, on: map)
     }
 
     if locateRequestID != context.coordinator.lastLocateRequestID {
@@ -223,12 +247,18 @@ struct ResearchMapView: UIViewRepresentable {
     var lastLocateRequestID = 0
     var lastCreditsRequestID = 0
     var lastStyleReloadID = 0
+    /// Last applied CameraCommand.generation — same id never re-flies.
+    var lastCameraGeneration = 0
+    /// Generation currently animating; user pan invalidates so stale settle is ignored.
+    var activeCameraGeneration = 0
+    var cameraEdgePadding: UIEdgeInsets = .zero
     var styleReady = false
     var pendingRestoredCamera: CameraFocus?
     var appliedRestoredCamera = false
     private var pendingBasemap: ResearchBasemap = .street
     private var pendingParcels = true
     private var pendingSelection: String?
+    private var pendingSelectedCountyFips: String?
     private var pendingTerrain3D = false
     private var pendingExaggeration = 1.0
     private var pendingViewHeight = 0.42
@@ -238,6 +268,7 @@ struct ResearchMapView: UIViewRepresentable {
     private var terrainMeshWired = false
     private var firstTerrainEnable = true
     private var suppressCameraIdle = false
+    private var userInterruptedCamera = false
     /// Last terrain on/off applied to the map — skip redundant setTerrain rebinds.
     private var appliedTerrainOn: Bool?
     /// Last DEM exaggeration sent to the bridge (skip rebind when unchanged).
@@ -250,6 +281,7 @@ struct ResearchMapView: UIViewRepresentable {
     private var loadWatch: Timer?
     private var tapRecognizer: UITapGestureRecognizer?
     private var drawPan: UIPanGestureRecognizer?
+    private var userCameraInterruptRecognizers: [UIGestureRecognizer] = []
     private var drawStroke: [CLLocationCoordinate2D] = []
     private var drawing = false
     private lazy var locationManager: CLLocationManager = {
@@ -267,6 +299,22 @@ struct ResearchMapView: UIViewRepresentable {
     private let drawLineId = "shi-freehand-line"
     private let demSourceId = "story-lidar-dem"
     private let hillshadeId = "story-dem-hillshade"
+    private let adminSourceId = "admin-boundaries"
+    private let countyLabelSourceId = "launch7-county-labels"
+    private let placeSourceId = "launch7-places"
+    private let worldSourceId = "world-overlays"
+    private let countyCasingId = "admin-county-casing"
+    private let countyLineId = "admin-county-line"
+    private let countySelectedId = "admin-county-selected"
+    private let countyLabelId = "admin-county-label"
+    private let placeLabelDeskId = "launch7-place-label-desk"
+    private let placeLabelImageryId = "launch7-place-label-imagery"
+    private let worldCountryCasingId = "world-country-casing"
+    private let worldCountryLineId = "world-country-line"
+    private let worldStateCasingId = "world-state-casing"
+    private let worldStateLineId = "world-state-line"
+    private let worldCountryLabelId = "world-country-label"
+    private let worldStateLabelId = "world-state-label"
 
     init(
       onParcelPicked: @escaping (ParcelPick) -> Void,
@@ -287,13 +335,9 @@ struct ResearchMapView: UIViewRepresentable {
     }
 
     func applyCamera(_ focus: CameraFocus, on map: MLNMapView, animated: Bool) {
+      userInterruptedCamera = false
       beginSuppressCameraIdle()
-      map.setCenter(
-        CLLocationCoordinate2D(latitude: focus.latitude, longitude: focus.longitude),
-        zoomLevel: focus.zoom,
-        direction: focus.bearing,
-        animated: animated
-      )
+      // Single setCamera — avoid setCenter + setCamera double jump.
       let camera = map.camera
       camera.centerCoordinate = CLLocationCoordinate2D(
         latitude: focus.latitude,
@@ -301,12 +345,56 @@ struct ResearchMapView: UIViewRepresentable {
       )
       camera.heading = focus.bearing
       camera.pitch = CGFloat(focus.pitch)
-      map.setCamera(camera, animated: animated)
+      // altitude≈nil → MapLibre keeps altitude from zoomLevel via setCenter path:
+      map.setCenter(
+        camera.centerCoordinate,
+        zoomLevel: focus.zoom,
+        direction: focus.bearing,
+        animated: false
+      )
+      let pitched = map.camera
+      pitched.pitch = CGFloat(focus.pitch)
+      map.setCamera(pitched, animated: animated)
       // Re-anchor View height so a later slider drag does not fight this fly-to.
       if pendingTerrain3D {
         viewHeightAnchorZoom = focus.zoom - Self.viewHeightZoomDelta(pendingViewHeight)
       }
-      endSuppressCameraIdle(after: animated ? 0.35 : 0.05)
+      lastFocus = focus
+      endSuppressCameraIdle(after: animated ? 0.55 : 0.05)
+    }
+
+    func applyCameraCommand(_ command: CameraCommand, on map: MLNMapView) {
+      lastCameraGeneration = command.generation
+      activeCameraGeneration = command.generation
+      userInterruptedCamera = false
+
+      switch command.payload {
+      case .center(let focus):
+        applyCamera(focus, on: map, animated: command.animated)
+      case .bounds(let west, let south, let east, let north):
+        beginSuppressCameraIdle()
+        let sw = CLLocationCoordinate2D(latitude: south, longitude: west)
+        let ne = CLLocationCoordinate2D(latitude: north, longitude: east)
+        let bounds = MLNCoordinateBounds(sw: sw, ne: ne)
+        let pad = cameraEdgePadding
+        var cam = map.cameraThatFitsCoordinateBounds(bounds, edgePadding: pad)
+        // Preserve heading/pitch from the desk — only frame the county.
+        cam.heading = map.direction
+        cam.pitch = map.camera.pitch
+        map.setCamera(cam, animated: command.animated)
+        let focus = CameraFocus(
+          latitude: map.centerCoordinate.latitude,
+          longitude: map.centerCoordinate.longitude,
+          zoom: map.zoomLevel,
+          bearing: map.direction,
+          pitch: Double(map.camera.pitch)
+        )
+        lastFocus = focus
+        if pendingTerrain3D {
+          viewHeightAnchorZoom = focus.zoom - Self.viewHeightZoomDelta(pendingViewHeight)
+        }
+        endSuppressCameraIdle(after: command.animated ? 0.7 : 0.05)
+      }
     }
 
     private func beginSuppressCameraIdle() {
@@ -316,8 +404,27 @@ struct ResearchMapView: UIViewRepresentable {
 
     private func endSuppressCameraIdle(after delay: TimeInterval) {
       suppressCameraIdleWorkItem?.cancel()
+      let generation = activeCameraGeneration
       let work = DispatchWorkItem { [weak self] in
-        self?.suppressCameraIdle = false
+        guard let self else { return }
+        // Stale callback after user pan / newer command — ignore.
+        if self.userInterruptedCamera || self.activeCameraGeneration != generation {
+          self.suppressCameraIdle = false
+          return
+        }
+        self.suppressCameraIdle = false
+        self.activeCameraGeneration = 0
+        if let map = self.mapView {
+          let focus = CameraFocus(
+            latitude: map.centerCoordinate.latitude,
+            longitude: map.centerCoordinate.longitude,
+            zoom: map.zoomLevel,
+            bearing: map.direction,
+            pitch: Double(map.camera.pitch)
+          )
+          self.lastFocus = focus
+          self.onCameraIdle?(focus)
+        }
       }
       suppressCameraIdleWorkItem = work
       DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -360,6 +467,38 @@ struct ResearchMapView: UIViewRepresentable {
       pan.isEnabled = false
       map.addGestureRecognizer(pan)
       drawPan = pan
+
+      // User pan/pinch during a county fly wins — cancel pending settle callbacks.
+      userCameraInterruptRecognizers.forEach { map.removeGestureRecognizer($0) }
+      userCameraInterruptRecognizers.removeAll()
+      for existing in map.gestureRecognizers ?? [] {
+        if existing is UIPanGestureRecognizer || existing is UIPinchGestureRecognizer {
+          existing.addTarget(self, action: #selector(handleUserCameraInterrupt(_:)))
+          userCameraInterruptRecognizers.append(existing)
+        }
+      }
+    }
+
+    @objc private func handleUserCameraInterrupt(_ gesture: UIGestureRecognizer) {
+      guard gesture.state == .began || gesture.state == .changed else { return }
+      guard activeCameraGeneration != 0, !userInterruptedCamera else { return }
+      userInterruptedCamera = true
+      activeCameraGeneration = 0
+      suppressCameraIdleWorkItem?.cancel()
+      suppressCameraIdle = false
+      // Freeze at the interrupted pose so a late setCamera settle cannot yank back.
+      if let map = mapView {
+        map.setCamera(map.camera, animated: false)
+        let focus = CameraFocus(
+          latitude: map.centerCoordinate.latitude,
+          longitude: map.centerCoordinate.longitude,
+          zoom: map.zoomLevel,
+          bearing: map.direction,
+          pitch: Double(map.camera.pitch)
+        )
+        lastFocus = focus
+        onCameraIdle?(focus)
+      }
     }
 
     func loadBundledStyle(on map: MLNMapView) {
@@ -403,9 +542,11 @@ struct ResearchMapView: UIViewRepresentable {
     func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
       styleReady = true
       loadWatch?.invalidate()
+      // Restore overlays after style load — do not re-fit camera.
       ensureOverlayLayers(style: style)
       applyBasemap(pendingBasemap)
       applyParcelsVisible(pendingParcels)
+      applySelectedCounty(pendingSelectedCountyFips)
       applySelection(pendingSelection)
       applyTool(pendingTool)
       applyMeasure(points: pendingMeasure.points, tip: pendingMeasure.tip)
@@ -434,10 +575,12 @@ struct ResearchMapView: UIViewRepresentable {
       pendingBasemap = mode
       guard let style = mapView?.style, styleReady else { return }
       let imageryOn = mode != .street
-      let roadsOn = mode != .satellite
+      let hybrid = mode == .imageryLabels
+      let street = mode == .street
       // Keep Esri underlay on street/hybrid so cold vector ≠ black void.
-      setVisibility(style, layerIds: ["streets-raster"], visible: mode == .street)
+      setVisibility(style, layerIds: ["streets-raster"], visible: street)
       setVisibility(style, layerIds: ["imagery"], visible: imageryOn)
+      // Footprint vectors on Map + Hybrid; pure Imagery drops road fills.
       setVisibility(
         style,
         layerIds: [
@@ -448,9 +591,8 @@ struct ResearchMapView: UIViewRepresentable {
           "launch7-boundary",
           "launch7-place-label",
         ],
-        visible: roadsOn || mode == .street
+        visible: street || hybrid
       )
-      // On imagery, dim vector fills but keep parcel layers independent.
       if mode == .satellite {
         setVisibility(
           style,
@@ -466,6 +608,30 @@ struct ResearchMapView: UIViewRepresentable {
           visible: false
         )
       }
+      // CAD county outlines + names — always on Map and Imagery (independent of parcels).
+      setVisibility(
+        style,
+        layerIds: [countyCasingId, countyLineId, countySelectedId, countyLabelId],
+        visible: true
+      )
+      paintCountyInk(style: style, imagery: imageryOn)
+      // City seats: desk ink on streets; imagery ink on photo modes.
+      setVisibility(style, layerIds: [placeLabelDeskId], visible: street)
+      setVisibility(style, layerIds: [placeLabelImageryId], visible: imageryOn)
+      // Zoom ladder: country/state context from OpenFreeMap planet (worldwide ≠ CAD).
+      setVisibility(
+        style,
+        layerIds: [
+          worldCountryCasingId,
+          worldCountryLineId,
+          worldStateCasingId,
+          worldStateLineId,
+          worldCountryLabelId,
+          worldStateLabelId,
+        ],
+        visible: true
+      )
+      paintWorldInk(style: style, imagery: imageryOn)
       // Web: hillshade wash only when not photo basemap.
       if let hill = style.layer(withIdentifier: hillshadeId) {
         hill.isVisible = pendingTerrain3D && mode != .satellite
@@ -475,7 +641,23 @@ struct ResearchMapView: UIViewRepresentable {
     func applyParcelsVisible(_ visible: Bool) {
       pendingParcels = visible
       guard let style = mapView?.style, styleReady else { return }
+      // Parcels = CAD lot lines only — county outlines stay independent.
       setVisibility(style, layerIds: ["parcels-line", "parcels-hit", "parcels-selected"], visible: visible)
+    }
+
+    func applySelectedCounty(_ fips: String?) {
+      pendingSelectedCountyFips = fips
+      guard let style = mapView?.style, styleReady else { return }
+      guard let layer = style.layer(withIdentifier: countySelectedId) as? MLNLineStyleLayer else {
+        return
+      }
+      let id = fips ?? ""
+      layer.predicate = NSPredicate(format: "geoid == %@ AND kind == %@", id, "county")
+      layer.isVisible = !id.isEmpty
+      // Selected county label slightly larger — predicate on label layer optional.
+      if let label = style.layer(withIdentifier: countyLabelId) as? MLNSymbolStyleLayer {
+        label.isVisible = true
+      }
     }
 
     func applySelection(_ propId: String?) {
@@ -796,6 +978,299 @@ struct ResearchMapView: UIViewRepresentable {
           style.insertLayer(shade, below: parcels)
         } else {
           style.addLayer(shade)
+        }
+      }
+
+      ensureAdminAndWorldLayers(style: style)
+    }
+
+    /// Launch-7 CAD county outlines + names, city seats, and worldwide country/state ladder.
+    /// Rebuilt after style reload; never moves the camera.
+    private func ensureAdminAndWorldLayers(style: MLNStyle) {
+      // --- World overlays (OpenFreeMap planet) — global ≠ CAD coverage ---
+      if style.source(withIdentifier: worldSourceId) == nil,
+        let url = URL(string: "https://tiles.openfreemap.org/planet")
+      {
+        style.addSource(MLNVectorTileSource(identifier: worldSourceId, configurationURL: url))
+      }
+      if style.source(withIdentifier: worldSourceId) != nil {
+        addWorldBoundaryLine(
+          style: style,
+          id: worldCountryCasingId,
+          adminLevel: 2,
+          width: zoomWidth(pairs: [1, 2.2, 4, 3.4, 8, 4.8]),
+          belowParcels: true
+        )
+        addWorldBoundaryLine(
+          style: style,
+          id: worldCountryLineId,
+          adminLevel: 2,
+          width: zoomWidth(pairs: [1, 1.0, 4, 1.6, 8, 2.4]),
+          belowParcels: true
+        )
+        addWorldBoundaryLine(
+          style: style,
+          id: worldStateCasingId,
+          adminLevel: 4,
+          width: zoomWidth(pairs: [3, 2.6, 6, 3.8, 10, 5.2]),
+          belowParcels: true
+        )
+        addWorldBoundaryLine(
+          style: style,
+          id: worldStateLineId,
+          adminLevel: 4,
+          width: zoomWidth(pairs: [3, 1.0, 6, 1.65, 10, 2.4]),
+          belowParcels: true
+        )
+        if style.layer(withIdentifier: worldCountryLabelId) == nil {
+          let label = MLNSymbolStyleLayer(
+            identifier: worldCountryLabelId,
+            source: style.source(withIdentifier: worldSourceId)!
+          )
+          label.sourceLayerIdentifier = "place"
+          label.predicate = NSPredicate(format: "class == %@", "country")
+          label.minimumZoomLevel = 1
+          label.maximumZoomLevel = 5.5
+          label.text = NSExpression(forKeyPath: "name")
+          label.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
+          label.textFontSize = NSExpression(forConstantValue: 14)
+          label.textColor = MLNPaintExpr.rgba(23, 51, 94)
+          label.textHaloColor = MLNPaintExpr.rgba(248, 244, 240)
+          label.textHaloWidth = NSExpression(forConstantValue: 1.6)
+          insertBelowParcels(style: style, layer: label)
+        }
+        if style.layer(withIdentifier: worldStateLabelId) == nil {
+          let label = MLNSymbolStyleLayer(
+            identifier: worldStateLabelId,
+            source: style.source(withIdentifier: worldSourceId)!
+          )
+          label.sourceLayerIdentifier = "place"
+          label.predicate = NSPredicate(format: "class == %@", "state")
+          label.minimumZoomLevel = 3.5
+          label.maximumZoomLevel = 7.5
+          label.text = NSExpression(forKeyPath: "name")
+          label.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
+          label.textFontSize = NSExpression(forConstantValue: 13)
+          label.textColor = MLNPaintExpr.rgba(23, 51, 94)
+          label.textHaloColor = MLNPaintExpr.rgba(248, 244, 240)
+          label.textHaloWidth = NSExpression(forConstantValue: 1.5)
+          insertBelowParcels(style: style, layer: label)
+        }
+      }
+
+      // --- Launch-7 CAD county polygons (TIGER simplified) ---
+      addBundledGeoJSONSource(
+        style: style,
+        id: adminSourceId,
+        resource: "launch7-admin-boundaries",
+        ext: "geojson"
+      )
+      if style.source(withIdentifier: adminSourceId) != nil {
+        if style.layer(withIdentifier: countyCasingId) == nil {
+          let casing = MLNLineStyleLayer(
+            identifier: countyCasingId,
+            source: style.source(withIdentifier: adminSourceId)!
+          )
+          casing.predicate = NSPredicate(format: "kind == %@", "county")
+          casing.lineCap = NSExpression(forConstantValue: "round")
+          casing.lineJoin = NSExpression(forConstantValue: "round")
+          casing.lineWidth = zoomWidth(pairs: [5, 4.2, 8, 6.2, 12, 8.2, 16, 9.6])
+          insertBelowParcels(style: style, layer: casing)
+        }
+        if style.layer(withIdentifier: countyLineId) == nil {
+          let line = MLNLineStyleLayer(
+            identifier: countyLineId,
+            source: style.source(withIdentifier: adminSourceId)!
+          )
+          line.predicate = NSPredicate(format: "kind == %@", "county")
+          line.lineCap = NSExpression(forConstantValue: "round")
+          line.lineJoin = NSExpression(forConstantValue: "round")
+          line.lineWidth = zoomWidth(pairs: [5, 1.8, 8, 2.9, 12, 4.1, 16, 5])
+          insertBelowParcels(style: style, layer: line)
+        }
+        if style.layer(withIdentifier: countySelectedId) == nil {
+          let selected = MLNLineStyleLayer(
+            identifier: countySelectedId,
+            source: style.source(withIdentifier: adminSourceId)!
+          )
+          selected.predicate = NSPredicate(format: "geoid == %@ AND kind == %@", "", "county")
+          selected.lineCap = NSExpression(forConstantValue: "round")
+          selected.lineJoin = NSExpression(forConstantValue: "round")
+          selected.lineColor = MLNPaintExpr.rgba(245, 183, 30)
+          selected.lineWidth = zoomWidth(pairs: [5, 3.2, 8, 4.6, 12, 6.2, 16, 7.2])
+          selected.lineOpacity = NSExpression(forConstantValue: 0.98)
+          insertBelowParcels(style: style, layer: selected)
+        }
+      }
+
+      addBundledGeoJSONSource(
+        style: style,
+        id: countyLabelSourceId,
+        resource: "launch7-county-labels",
+        ext: "geojson"
+      )
+      if style.source(withIdentifier: countyLabelSourceId) != nil,
+        style.layer(withIdentifier: countyLabelId) == nil
+      {
+        let label = MLNSymbolStyleLayer(
+          identifier: countyLabelId,
+          source: style.source(withIdentifier: countyLabelSourceId)!
+        )
+        label.minimumZoomLevel = 5.5
+        label.maximumZoomLevel = 11.5
+        label.text = NSExpression(forKeyPath: "name")
+        label.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
+        label.textFontSize = zoomWidth(pairs: [6, 12, 8, 15, 10, 17])
+        label.textLetterSpacing = NSExpression(forConstantValue: 0.04)
+        insertBelowParcels(style: style, layer: label)
+      }
+
+      addBundledGeoJSONSource(
+        style: style,
+        id: placeSourceId,
+        resource: "launch7-place-labels",
+        ext: "geojson"
+      )
+      if style.source(withIdentifier: placeSourceId) != nil {
+        if style.layer(withIdentifier: placeLabelDeskId) == nil {
+          let desk = MLNSymbolStyleLayer(
+            identifier: placeLabelDeskId,
+            source: style.source(withIdentifier: placeSourceId)!
+          )
+          desk.minimumZoomLevel = 7
+          desk.text = NSExpression(forKeyPath: "name")
+          desk.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
+          desk.textFontSize = zoomWidth(pairs: [7, 12, 10, 15, 13, 17])
+          desk.textColor = MLNPaintExpr.rgba(23, 51, 94)
+          desk.textHaloColor = MLNPaintExpr.rgba(248, 244, 240)
+          desk.textHaloWidth = NSExpression(forConstantValue: 1.8)
+          insertBelowParcels(style: style, layer: desk)
+        }
+        if style.layer(withIdentifier: placeLabelImageryId) == nil {
+          let img = MLNSymbolStyleLayer(
+            identifier: placeLabelImageryId,
+            source: style.source(withIdentifier: placeSourceId)!
+          )
+          img.minimumZoomLevel = 7
+          img.text = NSExpression(forKeyPath: "name")
+          img.textFontNames = NSExpression(forConstantValue: ["Noto Sans Bold"])
+          img.textFontSize = zoomWidth(pairs: [7, 12, 10, 15, 13, 17])
+          img.textColor = MLNPaintExpr.rgba(247, 244, 236)
+          img.textHaloColor = MLNPaintExpr.rgba(10, 22, 38, 0.9)
+          img.textHaloWidth = NSExpression(forConstantValue: 2.0)
+          img.isVisible = false
+          insertBelowParcels(style: style, layer: img)
+        }
+      }
+
+      paintCountyInk(style: style, imagery: pendingBasemap != .street)
+      paintWorldInk(style: style, imagery: pendingBasemap != .street)
+    }
+
+    private func addBundledGeoJSONSource(
+      style: MLNStyle,
+      id: String,
+      resource: String,
+      ext: String
+    ) {
+      guard style.source(withIdentifier: id) == nil else { return }
+      guard let url = Bundle.main.url(forResource: resource, withExtension: ext) else { return }
+      style.addSource(MLNShapeSource(identifier: id, url: url, options: nil))
+    }
+
+    private func addWorldBoundaryLine(
+      style: MLNStyle,
+      id: String,
+      adminLevel: Int,
+      width: NSExpression,
+      belowParcels: Bool
+    ) {
+      guard style.layer(withIdentifier: id) == nil,
+        let source = style.source(withIdentifier: worldSourceId)
+      else { return }
+      let line = MLNLineStyleLayer(identifier: id, source: source)
+      line.sourceLayerIdentifier = "boundary"
+      line.predicate = NSPredicate(format: "admin_level == %d", adminLevel)
+      line.minimumZoomLevel = adminLevel == 2 ? 1 : 3
+      line.lineCap = NSExpression(forConstantValue: "round")
+      line.lineJoin = NSExpression(forConstantValue: "round")
+      line.lineWidth = width
+      if belowParcels {
+        insertBelowParcels(style: style, layer: line)
+      } else {
+        style.addLayer(line)
+      }
+    }
+
+    private func insertBelowParcels(style: MLNStyle, layer: MLNStyleLayer) {
+      if let parcels = style.layer(withIdentifier: "parcels-line") {
+        style.insertLayer(layer, below: parcels)
+      } else if let measure = style.layer(withIdentifier: measureLineId) {
+        style.insertLayer(layer, below: measure)
+      } else {
+        style.addLayer(layer)
+      }
+    }
+
+    /// `pairs` = [z0, w0, z1, w1, …] → interpolate expression.
+    private func zoomWidth(pairs: [Double]) -> NSExpression {
+      var expr: [Any] = ["interpolate", ["linear"], ["zoom"]]
+      var i = 0
+      while i + 1 < pairs.count {
+        expr.append(pairs[i])
+        expr.append(pairs[i + 1])
+        i += 2
+      }
+      return NSExpression(mglJSONObject: expr)
+    }
+
+    private func paintCountyInk(style: MLNStyle, imagery: Bool) {
+      if let casing = style.layer(withIdentifier: countyCasingId) as? MLNLineStyleLayer {
+        casing.lineColor = imagery
+          ? MLNPaintExpr.rgba(8, 22, 36, 0.55)
+          : MLNPaintExpr.rgba(20, 48, 36, 0.55)
+        casing.lineOpacity = NSExpression(forConstantValue: 0.92)
+      }
+      if let line = style.layer(withIdentifier: countyLineId) as? MLNLineStyleLayer {
+        // Imagery: bright paper core; Streets: deep green (matches evidence screenshots).
+        line.lineColor = imagery
+          ? MLNPaintExpr.rgba(238, 248, 244)
+          : MLNPaintExpr.rgba(36, 90, 58)
+        line.lineOpacity = NSExpression(forConstantValue: 0.98)
+      }
+      if let label = style.layer(withIdentifier: countyLabelId) as? MLNSymbolStyleLayer {
+        if imagery {
+          label.textColor = MLNPaintExpr.rgba(247, 244, 236)
+          label.textHaloColor = MLNPaintExpr.rgba(10, 22, 38, 0.92)
+        } else {
+          label.textColor = MLNPaintExpr.rgba(23, 51, 94)
+          label.textHaloColor = MLNPaintExpr.rgba(248, 244, 240)
+        }
+        label.textHaloWidth = NSExpression(forConstantValue: 2.0)
+      }
+    }
+
+    private func paintWorldInk(style: MLNStyle, imagery: Bool) {
+      let casing = imagery
+        ? MLNPaintExpr.rgba(4, 12, 24, 0.72)
+        : MLNPaintExpr.rgba(40, 48, 56, 0.45)
+      let core = imagery
+        ? MLNPaintExpr.rgba(247, 250, 252)
+        : MLNPaintExpr.rgba(90, 100, 110)
+      for id in [worldCountryCasingId, worldStateCasingId] {
+        (style.layer(withIdentifier: id) as? MLNLineStyleLayer)?.lineColor = casing
+      }
+      for id in [worldCountryLineId, worldStateLineId] {
+        (style.layer(withIdentifier: id) as? MLNLineStyleLayer)?.lineColor = core
+      }
+      for id in [worldCountryLabelId, worldStateLabelId] {
+        guard let label = style.layer(withIdentifier: id) as? MLNSymbolStyleLayer else { continue }
+        if imagery {
+          label.textColor = MLNPaintExpr.rgba(247, 244, 236)
+          label.textHaloColor = MLNPaintExpr.rgba(10, 22, 38, 0.9)
+        } else {
+          label.textColor = MLNPaintExpr.rgba(23, 51, 94)
+          label.textHaloColor = MLNPaintExpr.rgba(248, 244, 240)
         }
       }
     }
