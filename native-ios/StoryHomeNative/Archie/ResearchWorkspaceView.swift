@@ -178,15 +178,28 @@ struct ResearchWorkspaceView: View {
     chromePanel == .tools || selectedTool != .hand
   }
 
+  /// Floor when nested `.ignoresSafeArea()` collapses GeometryReader insets to 0.
+  /// Prefer the key window — one source of truth that does not ignore edges.
+  private var systemSafeInsets: UIEdgeInsets {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    if let key = scenes.flatMap(\.windows).first(where: \.isKeyWindow) {
+      return key.safeAreaInsets
+    }
+    return scenes.flatMap(\.windows).first?.safeAreaInsets ?? .zero
+  }
+
   var body: some View {
     GeometryReader { geo in
       let deskH = sheetPresented
         ? deskHeight(for: sheetSnap, viewportH: geo.size.height)
         : 0
-      // Map fills the room; chrome pads into safe areas so MAP|TOOLS|DESK stays readable.
-      let topPad = geo.safeAreaInsets.top + topChromeClearance + 6
-      // Always clear the home indicator — never let a solid footer eat the dock.
-      let bottomPad = max(geo.safeAreaInsets.bottom, 12)
+      // After MainTabShell full-bleed, geo insets are usually real; still floor with
+      // the window so Back|search clears the island and MAP|TOOLS|DESK clears home.
+      let topInset = max(geo.safeAreaInsets.top, systemSafeInsets.top)
+      let bottomInset = max(geo.safeAreaInsets.bottom, systemSafeInsets.bottom)
+      let topPad = topInset + topChromeClearance + 6
+      // Desk open: dock rides above Property|Area|Saved|Ask (+ home indicator).
+      let bottomPad = max(bottomInset, 12)
         + (sheetPresented ? deskH + 10 : 10)
       ZStack(alignment: .bottom) {
         ResearchMapView(

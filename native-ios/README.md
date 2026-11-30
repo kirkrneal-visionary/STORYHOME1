@@ -19,6 +19,7 @@ Web-parity slice on top of Research:
 11. Archie tiles **Research · Market Study · Prospect** against the **real** backend (Save as Market Study; no Farms/Vault re-split). Tiles stay off the live Research map (web parity); Market Study / Prospect keep them. Research **‹ Back** opens the launch-7 county tap list (no keyboard).
 12. Research sheet: Property | Area | Saved | Ask; Map / Tools (Hand · Measure · Draw) / Locate; Ownership / Values / Roads & traffic / Analysis / Sources from `/api/shi/*`
 13. MapLibre Map / Imagery / Hybrid + 3D pitch + DEM source (`/api/map/lidar/dem`); imagery source maxzoom 20 + dark void + tile prefetch
+14. Research full-bleed shell: `MainTabShell` expands the Research stage under status bar + home indicator and clips only while the account drawer is open (kills env0 letterbox). Workspace chrome pads use window safe-area floors so Back|search and MAP|TOOLS|DESK stay clear.
 
 Not a `WKWebView` wrapper of the website.
 

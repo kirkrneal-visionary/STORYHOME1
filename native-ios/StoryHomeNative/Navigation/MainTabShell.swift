@@ -20,9 +20,16 @@ struct MainTabShell: View {
 
   private let drawerWidthFraction: CGFloat = 0.8
 
+  /// Live Research needs a true edge-to-edge stage so the map covers env0 in the
+  /// status-bar and home-indicator bands. Other tabs keep the safe-area shell.
+  private var researchFullBleed: Bool {
+    nav.tab == .archie && nav.archieModule == .research
+  }
+
   var body: some View {
     GeometryReader { geo in
       let width = geo.size.width
+      let height = geo.size.height
       let revealX = nav.drawerProgress * width * drawerWidthFraction
       let open = nav.drawerProgress > 0.02
 
@@ -48,14 +55,10 @@ struct MainTabShell: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
 
-        mainSurface
-          .frame(width: width, height: geo.size.height)
-          .clipShape(
-            RoundedRectangle(
-              cornerRadius: open ? StoryHomeRadius.reveal : 0,
-              style: .continuous
-            )
-          )
+        // Root letterbox fix: when Research is live and the drawer is closed,
+        // do not clip the map into a safe-area-inset rect (env0 bands).
+        // Keep reveal rounding/clip only while the drawer is open.
+        slidingMainSurface(width: width, height: height, open: open)
           .offset(x: revealX)
           // MapLibre UIViewRepresentable steals taps in the reveal strip unless
           // the sliding surface stops hit-testing while the drawer is open.
@@ -64,7 +67,7 @@ struct MainTabShell: View {
         if open {
           // Dimmed strip over the slid surface — closes drawer; does not cover menu.
           Color.black.opacity(0.22 * Double(nav.drawerProgress))
-            .frame(width: width, height: geo.size.height)
+            .frame(width: width, height: height)
             .clipShape(
               RoundedRectangle(
                 cornerRadius: StoryHomeRadius.reveal,
@@ -92,14 +95,16 @@ struct MainTabShell: View {
               Task { await auth.signOut() }
             }
           )
-          .frame(width: width * drawerWidthFraction, height: geo.size.height)
+          .frame(width: width * drawerWidthFraction, height: height)
         }
       }
       .background(StoryHomeColors.env0)
       // Keep edge drag on the shell so close-drag still works while map hits are off.
       .gesture(edgeOpenGesture(width: width))
     }
-    .ignoresSafeArea(.keyboard)
+    // Research: GeometryReader is the full screen (map covers status + home indicator).
+    // Other tabs: respect safe-area edges; still ignore keyboard.
+    .modifier(MainTabShellSafeArea(fullBleed: researchFullBleed))
     .environment(nav)
     .environment(catalog)
     .onAppear { nav.isPro = auth.mayUseStoryProChrome }
@@ -108,6 +113,25 @@ struct MainTabShell: View {
       if !isPro, nav.tab == .pro || nav.tab == .archie {
         nav.tab = .home
       }
+    }
+  }
+
+  @ViewBuilder
+  private func slidingMainSurface(width: CGFloat, height: CGFloat, open: Bool) -> some View {
+    if open {
+      mainSurface
+        .frame(width: width, height: height)
+        .clipShape(
+          RoundedRectangle(
+            cornerRadius: StoryHomeRadius.reveal,
+            style: .continuous
+          )
+        )
+    } else {
+      // No clipShape while closed — even radius-0 clips to the frame and was
+      // cropping Research into the inset stage when the shell was not full-bleed.
+      mainSurface
+        .frame(width: width, height: height)
     }
   }
 
@@ -126,16 +150,9 @@ struct MainTabShell: View {
         case .pro:
           ProWorkspaceView(openDrawer: { openDrawer() })
         case .archie:
-          // Live Research map must reach screen edges (no env0 footer band).
-          // Market Study / Prospect keep the normal safe-area shell.
-          Group {
-            if nav.archieModule == .research {
-              ArchieJourneyView(openDrawer: { openDrawer() })
-                .ignoresSafeArea()
-            } else {
-              ArchieJourneyView(openDrawer: { openDrawer() })
-            }
-          }
+          // Shell full-bleed on Research owns edge expansion; Journey still
+          // ignores safe area on the map subtree for nested chrome pads.
+          ArchieJourneyView(openDrawer: { openDrawer() })
         case .profile:
           ProfileView(openDrawer: { openDrawer() })
         }
@@ -196,5 +213,18 @@ struct MainTabShell: View {
           closeDrawer()
         }
       }
+  }
+}
+
+/// Research map stage expands under status bar + home indicator; other tabs stay inset.
+private struct MainTabShellSafeArea: ViewModifier {
+  let fullBleed: Bool
+
+  func body(content: Content) -> some View {
+    if fullBleed {
+      content.ignoresSafeArea()
+    } else {
+      content.ignoresSafeArea(.keyboard)
+    }
   }
 }
