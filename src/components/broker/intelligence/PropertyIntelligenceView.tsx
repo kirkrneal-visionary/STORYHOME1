@@ -1653,7 +1653,8 @@ export function PropertyIntelligenceView({
   useEffect(() => {
     if (!subdivideActive) return;
     if (subdivideMapAction) {
-      setSheetSnap("collapsed");
+      // Peek (not collapsed): map stays primary, Done/Cancel stay usable.
+      setSheetSnap("peek");
       return;
     }
     setSheetSnap((s) => (s === "collapsed" ? "peek" : s));

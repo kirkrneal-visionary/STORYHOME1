@@ -157,6 +157,7 @@ export function ShiResearchBottomSheet({
             data-sheet-collapse
             className="font-mono text-[9px] font-bold tracking-[0.14em] text-gold uppercase"
             aria-label="Collapse research panel"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               onSnap("collapsed");
@@ -172,6 +173,7 @@ export function ShiResearchBottomSheet({
             data-sheet-expand
             className="font-mono text-[9px] font-bold tracking-[0.14em] text-gold uppercase"
             aria-label="Expand research panel"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               onSnap(snap === "full" ? "expanded" : snap === "expanded" ? "full" : "expanded");

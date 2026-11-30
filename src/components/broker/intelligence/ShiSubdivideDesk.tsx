@@ -507,36 +507,12 @@ export function ShiSubdivideDesk({
       <div
         data-subdivide-desk
         data-subdivide-map-action={mapAction}
-        className="space-y-3 text-[var(--paper)]"
+        className="space-y-2 text-[var(--paper)]"
       >
-        <div className="space-y-1">
-          <p className="font-serif text-base font-bold text-[var(--paper)]">
-            {copy.title}
-          </p>
-          <p
-            data-subdivide-map-instruction
-            className="text-[15px] leading-snug text-[color-mix(in_srgb,var(--paper)_88%,transparent)]"
-          >
-            {copy.instruction}
-          </p>
-          {mapAction === "select" ? (
-            <p className="text-[13px] text-[var(--muted)]">
-              {parcels.length} selected ·{" "}
-              {formatSubdivideAcres(topology?.combinedCalculatedAcres ?? null)}{" "}
-              ac calculated
-            </p>
-          ) : null}
-          {mapAction === "frontage" && frontagePickActive ? (
-            <p className="text-[13px] text-gold">
-              {commercial.frontage
-                ? "Frontage set — Done to keep, or tap again to retake."
-                : "Boundary is highlighted — tap endpoint A, then B."}
-            </p>
-          ) : null}
-        </div>
+        {/* CTAs first so peek snap keeps Done/Cancel above the fold */}
         <div
           data-subdivide-map-action-controls
-          className="flex gap-2 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
+          className="flex gap-2"
         >
           <button
             type="button"
@@ -555,6 +531,26 @@ export function ShiSubdivideDesk({
             Cancel
           </button>
         </div>
+        <p
+          data-subdivide-map-instruction
+          className="text-[15px] leading-snug text-[color-mix(in_srgb,var(--paper)_88%,transparent)]"
+        >
+          {copy.instruction}
+        </p>
+        {mapAction === "select" ? (
+          <p className="text-[13px] text-[var(--muted)]">
+            {parcels.length} selected ·{" "}
+            {formatSubdivideAcres(topology?.combinedCalculatedAcres ?? null)}{" "}
+            ac calculated
+          </p>
+        ) : null}
+        {mapAction === "frontage" && frontagePickActive ? (
+          <p className="text-[13px] text-gold">
+            {commercial.frontage
+              ? "Frontage set — Done to keep, or tap again to retake."
+              : "Boundary is highlighted — tap endpoint A, then B."}
+          </p>
+        ) : null}
       </div>
     );
   }
