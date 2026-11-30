@@ -1,8 +1,10 @@
 /**
- * Stage 4 Subdivide concept allocator (concept_alloc_v1).
+ * Stage 4–5 Subdivide concept allocator (concept_alloc_v1).
  *
  * Deterministic land-use sketch from parent geometry + user goals/priorities.
- * Does NOT claim county standards compliance, legal access, or hydro pond sizing.
+ * Stage 5 wires 3DEP terrain, TxDOT mapped frontage, and NRCS CN hydro status
+ * into drainage/results honesty — still does NOT claim county compliance,
+ * legal access, or pond volumes from acreage×slope.
  * Label: "Development concept — estimated acreage."
  */
 
@@ -17,6 +19,12 @@ import {
 } from "@/lib/shi/subdivide-honesty";
 import type { SubdivideLotGoals } from "@/lib/shi/subdivide-desk";
 import type { SubdivideParcelGeometry } from "@/lib/shi/subdivide-desk";
+import {
+  HYDRO_DEFAULT_ARI_YR,
+  HYDRO_DEFAULT_DURATION,
+  evaluateSubdivideHydro,
+  type SubdivideHydroResult,
+} from "@/lib/shi/subdivide-hydro";
 
 export const SUBDIVIDE_CONCEPT_ENGINE = "concept_alloc_v1" as const;
 
@@ -96,6 +104,54 @@ export type SubdivideConceptFeature = {
   properties: SubdivideConceptFeatureProps;
 };
 
+export type SubdivideTerrainContext = {
+  source: "usgs-3dep";
+  honesty: "Calculated";
+  meanSlopePct: number;
+  maxSlopePct: number;
+  reliefFt: number;
+  minFt: number;
+  maxFt: number;
+  meanFt: number;
+  aspectSummary: string;
+  /** Explicit: MapLibre relief exaggeration is never an input. */
+  visualExaggerationUsed: false;
+};
+
+export type SubdivideMappedRoad = {
+  routeId: string;
+  approxFrontageFt: number;
+  aadt: number | null;
+};
+
+export type SubdivideRoadsContext = {
+  roads: SubdivideMappedRoad[];
+  totalApproxFrontageFt: number;
+  honesty: "Observed";
+  note: string;
+};
+
+export type SubdivideHydroSiteInputs = {
+  hydgrp: string | null;
+  hydgrpHonesty: SubdivideHonestyTag | null;
+  nlcdClass: number | null;
+  nlcdImperviousPct: number | null;
+  nlcdHonesty: SubdivideHonestyTag | null;
+  atlasDepthIn: number | null;
+  atlasAriYr?: number;
+  atlasDuration?: string;
+  atlasHonesty: SubdivideHonestyTag | null;
+  /** Explicit 0 = no offsite; null = unknown. */
+  offsiteAcres: number | null;
+  cnOverride?: number | null;
+};
+
+export type SubdivideConceptSiteInputs = {
+  terrain: SubdivideTerrainContext | null;
+  roads: SubdivideRoadsContext | null;
+  hydro: SubdivideHydroSiteInputs | null;
+};
+
 export type SubdivideConceptSummary = {
   parentAcres: number;
   parentHonesty: SubdivideHonestyTag;
@@ -111,6 +167,12 @@ export type SubdivideConceptSummary = {
   greenAcres: number;
   drainageReserveAcres: number;
   drainageStatus: string;
+  drainageHonesty: SubdivideHonestyTag;
+  runoffDepthIn: number | null;
+  hydroEngine: string | null;
+  terrainMeanSlopePct: number | null;
+  terrainReliefFt: number | null;
+  mappedRoadFrontageFt: number | null;
   unallocatedAcres: number;
   commercialFrontageFt: number | null;
 };
@@ -314,10 +376,34 @@ type Cell = {
   cy: number;
   acres: number;
   frontageDistM: number;
-  /** Normalized 0–1 southness for terrain-proxy drainage placement */
+  /** Normalized 0–1 southness fallback when 3DEP aspect unavailable */
   southness: number;
+  /** Higher = preferred drainage cell (downhill bias from 3DEP aspect or south) */
+  downhillness: number;
   use: "empty" | "commercial" | "residential" | "green" | "drainage" | "road";
 };
+
+/** Unit downhill vector from 3DEP aspect label (Calculated aspect summary). */
+export function aspectToDownhillUnit(
+  aspectSummary: string | null | undefined,
+): { dLng: number; dLat: number } {
+  const a = (aspectSummary ?? "south").toLowerCase();
+  // Longest tokens first so "southeast" does not match "east".
+  const ordered: Array<[string, { dLng: number; dLat: number }]> = [
+    ["northeast", { dLng: 0.707, dLat: 0.707 }],
+    ["northwest", { dLng: -0.707, dLat: 0.707 }],
+    ["southeast", { dLng: 0.707, dLat: -0.707 }],
+    ["southwest", { dLng: -0.707, dLat: -0.707 }],
+    ["north", { dLng: 0, dLat: 1 }],
+    ["south", { dLng: 0, dLat: -1 }],
+    ["east", { dLng: 1, dLat: 0 }],
+    ["west", { dLng: -1, dLat: 0 }],
+  ];
+  for (const [k, v] of ordered) {
+    if (a.includes(k)) return v;
+  }
+  return { dLng: 0, dLat: -1 };
+}
 
 function resolveCommercialAcres(
   parentAcres: number,
@@ -400,6 +486,9 @@ function summarize(
   parentHonesty: SubdivideHonestyTag,
   frontageLengthM: number | null,
   rowWidthFt: number,
+  hydro: SubdivideHydroResult | null,
+  terrain: SubdivideTerrainContext | null,
+  roads: SubdivideRoadsContext | null,
 ): SubdivideConceptSummary {
   const by = (u: Cell["use"]) => cells.filter((c) => c.use === u);
   const sum = (arr: Cell[]) => arr.reduce((s, c) => s + c.acres, 0);
@@ -433,7 +522,14 @@ function summarize(
     greenAcres: sum(green),
     drainageReserveAcres: sum(drain),
     drainageStatus:
+      hydro?.status ??
       "Preliminary drainage reservation — hydro inputs incomplete; not a sized pond.",
+    drainageHonesty: hydro?.honesty ?? "Unresolved",
+    runoffDepthIn: hydro?.runoffDepthIn ?? null,
+    hydroEngine: hydro?.engine ?? null,
+    terrainMeanSlopePct: terrain?.meanSlopePct ?? null,
+    terrainReliefFt: terrain?.reliefFt ?? null,
+    mappedRoadFrontageFt: roads != null ? roads.totalApproxFrontageFt : null,
     unallocatedAcres: Math.max(0, parentAcres - allocated),
     commercialFrontageFt:
       frontageLengthM != null ? frontageLengthM * 3.28084 : null,
@@ -557,6 +653,9 @@ function buildExplanation(
   priorities: SubdividePriorities,
   commercial: SubdivideCommercialAllocation,
   emphasis: string,
+  terrain: SubdivideTerrainContext | null,
+  roads: SubdivideRoadsContext | null,
+  hydro: SubdivideHydroResult | null,
 ): string[] {
   const lines: string[] = [];
   lines.push(
@@ -587,15 +686,36 @@ function buildExplanation(
   lines.push(
     `Roads: ~${Math.round(summary.roadLengthFt).toLocaleString()} ft proposed ROW sketch (${summary.roadRowAcres.toFixed(2)} ac) — width is a planning Assumption, not a county acceptance.`,
   );
+  if (roads && roads.roads.length > 0) {
+    const names = roads.roads
+      .slice(0, 3)
+      .map((r) => r.routeId)
+      .join(", ");
+    lines.push(
+      `Mapped TxDOT/corridor frontage (Observed): ~${Math.round(roads.totalApproxFrontageFt).toLocaleString()} ft (${names}${roads.roads.length > 3 ? ",…" : ""}) — mapped ≠ legal access.`,
+    );
+  }
   lines.push(
     `Green space: ${summary.greenAcres.toFixed(2)} ac reserved${priorities.moreGreen ? " (more green priority)" : ""}.`,
   );
   lines.push(
-    `Drainage: ${summary.drainageReserveAcres.toFixed(2)} ac preliminary reservation — not sized from Atlas 14 / soils / catchment.`,
+    `Drainage: ${summary.drainageReserveAcres.toFixed(2)} ac reservation. ${summary.drainageStatus}`,
   );
+  if (hydro?.runoffDepthReady && hydro.runoffDepthIn != null) {
+    lines.push(
+      `NRCS CN runoff depth ${hydro.runoffDepthIn.toFixed(2)} in (CN ${hydro.cn}) — pond volume still Unresolved.`,
+    );
+  }
+  if (terrain) {
+    lines.push(
+      `Terrain (3DEP Calculated): mean slope ~${terrain.meanSlopePct.toFixed(1)}%, relief ~${Math.round(terrain.reliefFt)} ft, aspect ${terrain.aspectSummary}. Visual exaggeration not used in math.`,
+    );
+  }
   if (priorities.followTerrain) {
     lines.push(
-      "Follow-terrain priority biased the drainage reservation toward the southern side of the parent bbox (proxy only — DEM pathing not applied).",
+      terrain
+        ? `Follow-terrain priority biased drainage toward the ${terrain.aspectSummary} downhill side of the parent (3DEP aspect proxy — full DEM flow-path network not applied).`
+        : "Follow-terrain priority biased the drainage reservation toward the southern side of the parent bbox (proxy only — 3DEP aspect unavailable).",
     );
   }
   if (priorities.lessRoad) {
@@ -626,8 +746,9 @@ function allocateCells(
   const sortedByFrontage = [...cells].sort(
     (a, b) => a.frontageDistM - b.frontageDistM,
   );
-  const sortedBySouth = [...cells].sort(
-    (a, b) => b.southness - a.southness || b.frontageDistM - a.frontageDistM,
+  const sortedByDownhill = [...cells].sort(
+    (a, b) =>
+      b.downhillness - a.downhillness || b.frontageDistM - a.frontageDistM,
   );
   const sortedByInterior = [...cells].sort(
     (a, b) => b.frontageDistM - a.frontageDistM,
@@ -653,7 +774,7 @@ function allocateCells(
     take(sortedByFrontage, commercialAcresTarget, "commercial");
   }
 
-  take(sortedBySouth, drainageAcresTarget, "drainage");
+  take(sortedByDownhill, drainageAcresTarget, "drainage");
   take(sortedByInterior, greenAcresTarget, "green");
 
   // Road spine: cells near median frontage distance band
@@ -700,6 +821,7 @@ function buildAlternative(opts: {
   commercial: SubdivideCommercialAllocation;
   priorities: SubdividePriorities;
   rowWidthFt: number;
+  site: SubdivideConceptSiteInputs | null;
 }): SubdivideConceptAlternative {
   const {
     id,
@@ -714,7 +836,27 @@ function buildAlternative(opts: {
     commercial,
     priorities,
     rowWidthFt,
+    site,
   } = opts;
+
+  const terrain = site?.terrain ?? null;
+  const roads = site?.roads ?? null;
+  const hydroInputs = site?.hydro ?? null;
+
+  const hydro = evaluateSubdivideHydro({
+    hydgrp: hydroInputs?.hydgrp ?? null,
+    hydgrpHonesty: hydroInputs?.hydgrpHonesty ?? null,
+    nlcdClass: hydroInputs?.nlcdClass ?? null,
+    nlcdImperviousPct: hydroInputs?.nlcdImperviousPct ?? null,
+    nlcdHonesty: hydroInputs?.nlcdHonesty ?? null,
+    atlasDepthIn: hydroInputs?.atlasDepthIn ?? null,
+    atlasAriYr: hydroInputs?.atlasAriYr ?? HYDRO_DEFAULT_ARI_YR,
+    atlasDuration: hydroInputs?.atlasDuration ?? HYDRO_DEFAULT_DURATION,
+    atlasHonesty: hydroInputs?.atlasHonesty ?? null,
+    onsiteAcres: parentAcres,
+    offsiteAcres: hydroInputs?.offsiteAcres ?? null,
+    cnOverride: hydroInputs?.cnOverride ?? null,
+  });
 
   const gaps: string[] = [];
   const assumptions: string[] = [];
@@ -727,6 +869,7 @@ function buildAlternative(opts: {
   assumptions.push(
     "Mapped frontage and proposed entrances are not verified legal access.",
   );
+  for (const a of hydro.assumptions) assumptions.push(a);
 
   const box = bboxOf(rings);
   if (!box) {
@@ -749,7 +892,13 @@ function buildAlternative(opts: {
         roadRowAcres: 0,
         greenAcres: 0,
         drainageReserveAcres: 0,
-        drainageStatus: "No geometry",
+        drainageStatus: hydro.status,
+        drainageHonesty: hydro.honesty,
+        runoffDepthIn: hydro.runoffDepthIn,
+        hydroEngine: hydro.engine,
+        terrainMeanSlopePct: terrain?.meanSlopePct ?? null,
+        terrainReliefFt: terrain?.reliefFt ?? null,
+        mappedRoadFrontageFt: roads?.totalApproxFrontageFt ?? null,
         unallocatedAcres: parentAcres,
         commercialFrontageFt: null,
       },
@@ -781,16 +930,25 @@ function buildAlternative(opts: {
     frontageHonesty = "Observed";
   } else if (goal === "mixed" || goal === "commercial") {
     assumptions.push(
-      "Commercial frontage uses the longest parent edge (Assumption) — not a mapped road classification.",
+      "Commercial frontage uses the longest parent edge (Assumption) — not a driveway permit.",
     );
+  }
+
+  if (roads && roads.roads.length > 0) {
+    assumptions.push(roads.note);
+  } else if (goal === "mixed" || goal === "commercial") {
     gaps.push(
-      "Road classification / TxDOT frontage suitability not evaluated in concept_alloc_v1.",
+      "TxDOT/corridor mapped frontage not loaded — commercial road-class suitability Unresolved.",
     );
   }
 
   if (!frontage) {
     gaps.push("Could not derive a frontage edge.");
   }
+
+  const downhill = aspectToDownhillUnit(terrain?.aspectSummary);
+  const lngSpan = box.maxLng - box.minLng || 1;
+  const latSpan = box.maxLat - box.minLat || 1;
 
   const targetAcres = effectiveTargetAcres(lotGoals, priorities);
   const mPerLng = metersPerDegLng(box.midLat);
@@ -825,6 +983,12 @@ function buildAlternative(opts: {
         box.maxLat === box.minLat
           ? 0.5
           : (box.maxLat - cy) / (box.maxLat - box.minLat);
+      // Normalize cell position in bbox, project onto downhill unit (3DEP aspect).
+      const nx = (cx - box.minLng) / lngSpan;
+      const ny = (cy - box.minLat) / latSpan;
+      const downhillness = terrain
+        ? nx * downhill.dLng + ny * downhill.dLat
+        : southness;
       cells.push({
         i,
         j,
@@ -837,6 +1001,7 @@ function buildAlternative(opts: {
         acres,
         frontageDistM,
         southness,
+        downhillness,
         use: "empty",
       });
     }
@@ -852,7 +1017,17 @@ function buildAlternative(opts: {
     commercial,
   );
   const greenAcresTarget = parentAcres * greenFraction(priorities);
-  const drainageAcresTarget = parentAcres * drainageFraction(priorities);
+  let drainageAcresTarget = parentAcres * drainageFraction(priorities);
+  // Slightly enlarge reservation when CN runoff depth is high — still not pond sizing.
+  if (hydro.runoffDepthReady && hydro.runoffDepthIn != null && hydro.runoffDepthIn >= 3) {
+    drainageAcresTarget = Math.min(
+      parentAcres * 0.14,
+      drainageAcresTarget * 1.15,
+    );
+    assumptions.push(
+      "Drainage reservation fraction nudged up because Calculated NRCS runoff depth ≥ 3 in — still not a sized pond.",
+    );
+  }
   const roadAcresTarget = parentAcres * roadFraction(priorities);
 
   allocateCells(
@@ -865,18 +1040,40 @@ function buildAlternative(opts: {
     lotGoals.minAcres,
   );
 
-  gaps.push(
-    "DEM road-grade / slope-band routing not applied — follow-terrain is a bbox proxy only.",
-  );
+  if (terrain) {
+    assumptions.push(
+      "3DEP bare-earth slope/relief/aspect used for planning notes and drainage bias — Mapped elevation, not a survey. Visual exaggeration never enters math.",
+    );
+    if (terrain.meanSlopePct >= 10) {
+      gaps.push(
+        `Mean slope ~${terrain.meanSlopePct.toFixed(1)}% — Polk planning snapshot flags grades >10% as needing County approval (Assumption pack; not Archie approval).`,
+      );
+    }
+    gaps.push(
+      "Full DEM flow-path / road-grade alignment not applied — aspect-biased drainage cells only.",
+    );
+  } else {
+    gaps.push(
+      "3DEP parcel terrain unavailable — follow-terrain uses southern-bbox proxy only.",
+    );
+  }
   gaps.push(
     "No PostGIS exact union — parent acres from Stage 3 topology Combined calculated when available.",
   );
   gaps.push(
     "Jurisdiction setbacks / min frontage not enforced — lot sketch is not a compliance check.",
   );
-  gaps.push(
-    "Drainage reservation is not a hydro model (Atlas 14 / SSURGO / NLCD / catchments unused for volume).",
-  );
+  for (const u of hydro.unresolved) {
+    if (
+      u.code === "time_of_concentration" ||
+      u.code === "routing_storage" ||
+      u.code === "offsite_catchment"
+    ) {
+      gaps.push(u.detail);
+    } else if (!hydro.runoffDepthReady) {
+      gaps.push(u.detail);
+    }
+  }
 
   void frontageHonesty;
   void FT_PER_DEG_LAT;
@@ -887,6 +1084,9 @@ function buildAlternative(opts: {
     parentHonesty,
     frontage?.lengthM ?? null,
     rowWidthFt,
+    hydro,
+    terrain,
+    roads,
   );
 
   const features: SubdivideConceptFeature[] = [
@@ -910,6 +1110,9 @@ function buildAlternative(opts: {
       priorities,
       commercial,
       emphasis,
+      terrain,
+      roads,
+      hydro,
     ),
     gaps,
     assumptions,
@@ -927,6 +1130,8 @@ export type GenerateSubdivideConceptsArgs = {
   priorities: SubdividePriorities;
   /** Planning Assumption — default 60 ft */
   rowWidthFt?: number;
+  /** Stage 5 — terrain / TxDOT / hydro site inputs (optional). */
+  site?: SubdivideConceptSiteInputs | null;
 };
 
 /**
@@ -1021,6 +1226,7 @@ export function generateSubdivideConcepts(
       commercial: args.commercial,
       priorities: v.priorities,
       rowWidthFt,
+      site: args.site ?? null,
     }),
   );
 

@@ -33,11 +33,26 @@ import { cn } from "@/lib/utils";
 export type SubdivideSiteContext = {
   soilsHydgrp: string | null;
   soilsHonesty: string | null;
+  soilsHonestyTag: string | null;
   atlas24h10yrIn: string | null;
   atlasHonesty: string | null;
+  atlasHonestyTag: string | null;
   nlcdLabel: string | null;
+  nlcdClass: number | null;
   nlcdImpervious: number | null;
   nlcdHonesty: string | null;
+  nlcdHonestyTag: string | null;
+  terrainMeanSlopePct: number | null;
+  terrainMaxSlopePct: number | null;
+  terrainReliefFt: number | null;
+  terrainMinFt: number | null;
+  terrainMaxFt: number | null;
+  terrainMeanFt: number | null;
+  terrainAspect: string | null;
+  terrainHonesty: string | null;
+  mappedRoadFrontageFt: number | null;
+  mappedRoadRoutes: string | null;
+  mappedRoadHonesty: string | null;
   loading: boolean;
 };
 
@@ -251,16 +266,44 @@ function ResultsBlock({
         "drainage",
         "Drainage reservation",
         `${formatConceptAcres(s.drainageReserveAcres)} ac`,
-        "Unresolved",
+        s.drainageHonesty,
       )}
+      {s.runoffDepthIn != null
+        ? row(
+            "runoff",
+            `Runoff depth (${s.hydroEngine ?? "NRCS CN"})`,
+            `${s.runoffDepthIn.toFixed(2)} in`,
+            "Calculated",
+          )
+        : null}
+      {s.terrainMeanSlopePct != null
+        ? row(
+            "terrain",
+            "3DEP mean slope / relief",
+            `${s.terrainMeanSlopePct.toFixed(1)}% · ${s.terrainReliefFt != null ? `${Math.round(s.terrainReliefFt)} ft` : "—"}`,
+            "Calculated",
+          )
+        : null}
+      {s.mappedRoadFrontageFt != null
+        ? row(
+            "txdot",
+            "Mapped corridor frontage",
+            `${Math.round(s.mappedRoadFrontageFt).toLocaleString()} ft`,
+            "Observed",
+          )
+        : null}
       {row(
         "unallocated",
         "Remaining / unallocated",
         `${formatConceptAcres(s.unallocatedAcres)} ac`,
         "Calculated",
       )}
-      <p className="px-1 text-[10px] leading-snug text-navy/55">
-        {s.drainageStatus} Mapped frontage ≠ legal access.
+      <p
+        data-subdivide-drainage-status
+        className="px-1 text-[10px] leading-snug text-navy/55"
+      >
+        {s.drainageStatus} Mapped frontage ≠ legal access. Pond volume never
+        from acreage×slope alone.
       </p>
     </div>
   );
@@ -706,8 +749,9 @@ export function ShiSubdivideDesk({
           ))}
         </div>
         <p className="mt-1 text-[10px] leading-snug text-navy/55">
-          Follow terrain uses a southern-bbox proxy in this engine — DEM pathing
-          is not applied yet.
+          Follow terrain biases drainage using 3DEP aspect when available
+          (otherwise southern-bbox proxy). Visual exaggeration never enters
+          math.
         </p>
       </details>
 
@@ -932,20 +976,20 @@ export function ShiSubdivideDesk({
           className="border-t border-navy/10 pt-2"
         >
           <summary className="cursor-pointer font-mono text-[9px] font-bold uppercase tracking-wide text-navy/70">
-            Site context at pin (Observed)
+            Site context · soils · storm · cover · terrain · roads
           </summary>
           <div className="mt-1.5 space-y-1 text-[11px] leading-snug text-navy/80">
             {siteContext.loading ? (
-              <p>Loading soils · Atlas 14 · NLCD…</p>
+              <p>Loading soils · Atlas 14 · NLCD · 3DEP · TxDOT…</p>
             ) : (
               <>
                 <p data-subdivide-soils>
                   Soils hydrologic group:{" "}
                   <strong>{siteContext.soilsHydgrp ?? "—"}</strong>{" "}
-                  {honestyChip("Observed")}
+                  {honestyChip(siteContext.soilsHonestyTag ?? "Unknown")}
                   <span className="mt-0.5 block text-[10px] text-navy/55">
                     {siteContext.soilsHonesty ??
-                      "Planning soils — not drainage sizing."}
+                      "Planning soils — CN input, not septic approval."}
                   </span>
                 </p>
                 <p data-subdivide-atlas14>
@@ -955,7 +999,7 @@ export function ShiSubdivideDesk({
                       ? `${siteContext.atlas24h10yrIn} in`
                       : "—"}
                   </strong>{" "}
-                  {honestyChip("Observed")}
+                  {honestyChip(siteContext.atlasHonestyTag ?? "Unknown")}
                   <span className="mt-0.5 block text-[10px] text-navy/55">
                     {siteContext.atlasHonesty ??
                       "Design-storm depth — not pond volume."}
@@ -966,10 +1010,45 @@ export function ShiSubdivideDesk({
                   {siteContext.nlcdImpervious != null
                     ? ` · ~${siteContext.nlcdImpervious}% impervious`
                     : ""}{" "}
-                  {honestyChip("Observed")}
+                  {honestyChip(siteContext.nlcdHonestyTag ?? "Unknown")}
                   <span className="mt-0.5 block text-[10px] text-navy/55">
                     {siteContext.nlcdHonesty ??
                       "30 m land cover — not proposed impervious."}
+                  </span>
+                </p>
+                <p data-subdivide-terrain>
+                  3DEP bare-earth: mean slope{" "}
+                  <strong>
+                    {siteContext.terrainMeanSlopePct != null
+                      ? `${siteContext.terrainMeanSlopePct.toFixed(1)}%`
+                      : "—"}
+                  </strong>
+                  {siteContext.terrainReliefFt != null
+                    ? ` · relief ~${Math.round(siteContext.terrainReliefFt)} ft`
+                    : ""}
+                  {siteContext.terrainAspect
+                    ? ` · aspect ${siteContext.terrainAspect}`
+                    : ""}{" "}
+                  {honestyChip("Calculated")}
+                  <span className="mt-0.5 block text-[10px] text-navy/55">
+                    {siteContext.terrainHonesty ??
+                      "Mapped elevation — not a survey. Visual exaggeration never in math."}
+                  </span>
+                </p>
+                <p data-subdivide-mapped-roads>
+                  Mapped corridor frontage:{" "}
+                  <strong>
+                    {siteContext.mappedRoadFrontageFt != null
+                      ? `${Math.round(siteContext.mappedRoadFrontageFt).toLocaleString()} ft`
+                      : "—"}
+                  </strong>
+                  {siteContext.mappedRoadRoutes
+                    ? ` · ${siteContext.mappedRoadRoutes}`
+                    : ""}{" "}
+                  {honestyChip(siteContext.mappedRoadHonesty ?? "Unknown")}
+                  <span className="mt-0.5 block text-[10px] text-navy/55">
+                    Observed mapped roads / AADT — not legal access or driveway
+                    permit.
                   </span>
                 </p>
               </>
@@ -1021,11 +1100,12 @@ export function ShiSubdivideDesk({
       ) : null}
 
       <p
-        data-subdivide-stage4-note
+        data-subdivide-stage5-note
         className="border-t border-navy/10 pt-2 text-[10px] leading-snug text-navy/50"
       >
-        Concept sketch only — no hydro pond sizing, no invented building
-        footprints, no county approval claims.
+        Development concept — estimated acreage. NRCS CN runoff depth when
+        soils+cover+Atlas 14 load; detention volume stays Unresolved. No acreage×slope
+        pond sizing, no invented footprints, no county approval claims.
       </p>
     </aside>
   );
