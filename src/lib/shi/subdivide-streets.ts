@@ -1870,6 +1870,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     }
   }
 
+  let streetTree = false;
   const walkOpen = (start: Vec, heading: Vec, maxLen: number): Vec[] => {
     const step = 12;
     const pts: Vec[] = [];
@@ -1904,6 +1905,134 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     }
     return pts.length >= 2 ? pts : [];
   };
+
+  // A street that holds its heading. It may bow a few meters, and it may
+  // step sideways to stay on buildable ground. It does not turn back, so it
+  // cannot close the triangular loop.
+  const rayStreet = (start: Vec, heading: Vec): Vec[] => {
+    const step = 12;
+    const dir0 = norm(heading);
+    const pts: Vec[] = [];
+    let cur = start;
+    let hops = 0;
+    while ((!buildable(cur) || !inParent(cur)) && hops++ < 6) {
+      cur = add(cur, scale(dir0, 4));
+    }
+    if (!buildable(cur) || !inParent(cur)) return [];
+    pts.push(cur);
+    let guard = 0;
+    while (guard++ < 90) {
+      const along = pts.length * step;
+      const bow = Math.sin(Math.min(along / 220, 1) * Math.PI) * 12;
+      let placed = false;
+      for (const side of [bow, bow + 10, bow - 10, 0]) {
+        const next = add(add(cur, scale(dir0, step)), scale(perp(dir0), side));
+        if (!buildable(next) || !inParent(next)) continue;
+        const near = distToOtherRoads(next, null);
+        if (near < halfRow + 4 && along > step * 3) return pts;
+        const progress = dot(sub(next, start), dir0);
+        const off = len(sub(sub(next, start), scale(dir0, progress)));
+        if (off > 26) continue;
+        if (progress < along - step) continue;
+        cur = next;
+        pts.push(cur);
+        placed = true;
+        break;
+      }
+      if (!placed) break;
+    }
+    return pts.length >= 2 ? pts : [];
+  };
+
+  if (reservationLL.length > 0) {
+    const saved = roads.map((cl) => cl.slice());
+    roads.length = 0;
+    let spine = rayStreet(entrance, v);
+    if (polylineLength(spine) < 70) {
+      for (const deg of [24, -24, 48, -48]) {
+        const alt = rayStreet(entrance, rot(v, deg));
+        if (polylineLength(alt) > polylineLength(spine)) spine = alt;
+      }
+    }
+    if (polylineLength(spine) >= 70) pushRoad(spine);
+    // The north edge, in from the entrance, is buildable. A street there
+    // reaches the east tract without crossing the steep ground.
+    const alongSpine = spine.length >= 2 ? pointAlong(spine, 36) : null;
+    const inset = alongSpine ? alongSpine.p : add(entrance, scale(v, 30));
+    const eastWest = alongSpine ? perp(alongSpine.along) : perp(v);
+    for (const side of [1, -1] as const) {
+      const arm = rayStreet(inset, scale(eastWest, side));
+      if (polylineLength(arm) > 60) pushRoad(arm);
+    }
+    const bases = roads.slice();
+    let branches = 0;
+    for (const cl of bases) {
+      const total = polylineLength(cl);
+      let cursor = Math.min(140, total * 0.4);
+      while (cursor < total - 50 && branches < 4) {
+        const at = pointAlong(cl, cursor);
+        if (!at) break;
+        for (const side of [1, -1] as const) {
+          if (branches >= 4) break;
+          const branch = rayStreet(at.p, scale(perp(at.along), side));
+          if (polylineLength(branch) < 80) continue;
+          let crowded = 0;
+          let samples = 0;
+          for (let i = 4; i < branch.length; i += 2) {
+            samples += 1;
+            if (distToOtherRoads(branch[i]!, null) < 75) crowded += 1;
+          }
+          if (samples > 0 && crowded / samples > 0.5) continue;
+          pushRoad(branch);
+          branches += 1;
+        }
+        cursor += 200;
+      }
+    }
+    // One elbow, not a loop: from a free tip toward buildable land the
+    // straight streets did not reach. It stops at the green or the boundary.
+    for (let elbow = 0; elbow < 2; elbow++) {
+      let far: Vec | null = null;
+      let farD = 100;
+      for (let x = minU; x <= maxU; x += 28) {
+        for (let y = minV; y <= maxV; y += 28) {
+          const p = add(origin, add(scale(u, x), scale(v, y)));
+          if (!buildable(p) || !inParent(p)) continue;
+          const d = distToOtherRoads(p, null);
+          if (d > farD) {
+            farD = d;
+            far = p;
+          }
+        }
+      }
+      if (!far) break;
+      let tip: Vec | null = null;
+      let tipD = Infinity;
+      for (const cl of roads) {
+        if (cl.length < 2) continue;
+        const end = cl[cl.length - 1]!;
+        if (distToOtherRoads(end, cl) < 14) continue;
+        const d = len(sub(end, far));
+        if (d < tipD) {
+          tipD = d;
+          tip = end;
+        }
+      }
+      if (!tip) break;
+      const branch = rayStreet(tip, norm(sub(far, tip)));
+      const tipPt = branch[branch.length - 1];
+      const clear =
+        tipPt !== undefined && distToOtherRoads(tipPt, branch) > 22;
+      if (polylineLength(branch) > 70 && clear) pushRoad(branch);
+      else break;
+    }
+    if (roads.length === 0) {
+      for (const cl of saved) roads.push(cl);
+    } else {
+      streetTree = true;
+    }
+  }
+
 
   if (reservationLL.length === 0 && (!simpleField || roads.length === 0)) {
     const spine = walkOpen(
@@ -1969,8 +2098,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
 
   const capFreeEnd = (cl: Vec[], end: 0 | 1) => {
     if (cl.length < 2) return;
-    const tip = cl[end]!;
-    const prev = cl[end === 0 ? 1 : cl.length - 2]!;
+    const tip = end === 0 ? cl[0]! : cl[cl.length - 1]!;
+    const prev = end === 0 ? cl[1]! : cl[cl.length - 2]!;
     const towardTip = norm(sub(tip, prev));
     const radius = bulbR;
     let center = tip;
@@ -1997,6 +2126,9 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       }
     }
     if (!ok) return;
+    // A bad tip used to drop the turnaround on the other end of the street
+    // and draw a line back across the tract.
+    if (len(sub(center, tip)) > 40) return;
     if (end === 0) cl[0] = center;
     else cl[cl.length - 1] = center;
     bulbs.push({ center, radius });
@@ -2183,10 +2315,13 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       cl.push(center, ...pts);
     };
     type Seat = { cl: Vec[]; end: 0 | 1; back: number; center: Vec; score: number };
+    const freeTip = (tip: Vec, self: Vec[]): boolean =>
+      len(sub(tip, entrance)) > 25 && distToOtherRoads(tip, self) >= 12;
     const seats: Seat[] = [];
     for (const cl of roads) {
       if (polylineLength(cl) < 70 || cl.length < 2) continue;
       for (const end of [0, 1] as const) {
+        if (streetTree) continue;
         if (endpointJoined(cl[end]!, cl)) continue;
         const total = polylineLength(cl);
         for (const back of [18, 40, 70, 104]) {
@@ -2209,13 +2344,29 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     const used: Vec[] = [];
     let made = 0;
     for (const seat of seats) {
-      if (made >= 3) break;
+      if (made >= (streetTree ? 6 : 3)) break;
       if (used.some((p) => len(sub(p, seat.center)) < 70)) continue;
       if (!roads.includes(seat.cl)) continue;
       trimEnd(seat.cl, seat.end, seat.back, seat.center);
       bulbs.push({ center: seat.center, radius: bulbR });
       used.push(seat.center);
       made += 1;
+    }
+    if (streetTree) {
+      for (const cl of roads) {
+        if (bulbs.length >= 6) break;
+        for (const end of [0, 1] as const) {
+          const at = end === 0 ? cl[0]! : cl[cl.length - 1]!;
+          if (cl.length < 2 || !freeTip(at, cl)) continue;
+          if (bulbs.some((b) => len(sub(b.center, at)) < 24)) continue;
+          const before = bulbs.length;
+          capFreeEnd(cl, end);
+          const atNow = end === 0 ? cl[0]! : cl[cl.length - 1]!;
+          if (bulbs.length === before && inParent(atNow)) {
+            bulbs.push({ center: atNow, radius: bulbR });
+          }
+        }
+      }
     }
   }
 
@@ -2392,6 +2543,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   let addedPocketM = 0;
   const pocketCap = reservationLL.length > 0 ? 5 : 4;
   for (let pocketN = 0; pocketN < pocketCap; pocketN++) {
+    if (streetTree) break;
     const beforeLen = roads.reduce((sum, cl) => sum + polylineLength(cl), 0);
     if (!servePocket()) break;
     addedPocketM +=
@@ -2572,7 +2724,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       circle.push(kept);
     }
     const circleLL = circle.map((p) => toLatLng(frame, p));
-    if (circleLL.filter((p) => pointInAny(rings, p)).length < 16) continue;
+    const insideCircle = circleLL.filter((p) => pointInAny(rings, p)).length;
+    if (!streetTree && insideCircle < 16) continue;
     culDeSacCount += 1;
     const cells = stampDisk(bulb.center, bulb.radius, "road");
     const acres = (cells * cell * cell) / SQ_M_PER_ACRE;
@@ -3154,7 +3307,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
               if (!at) return false;
               const nrm = scale(perp(at.along), side);
               const inner = add(at.p, scale(nrm, halfRow + 2.4));
-              const outer = add(at.p, scale(nrm, halfRow + 22));
+              const outer = add(at.p, scale(nrm, halfRow + (streetTree ? 12 : 22)));
               if (!buildable(inner) || !inParent(inner)) return false;
               if (!buildable(outer) || !inParent(outer)) return false;
               if (distToOtherRoads(inner, cl) < halfRow + 1.5) return false;
@@ -3293,7 +3446,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
               continue;
             }
             let depth = 4;
-            while (depth < 74) {
+            while (depth < (streetTree ? 110 : 74)) {
               const p = add(at.p, scale(nrm, halfRow + 3 + depth));
               if (taken(p) || distToOtherRoads(p, cl) < halfRow + 3) break;
               depth += 4;
@@ -3306,7 +3459,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
             for (let i = 0; i + 2 < run.length; i += chunk) {
               const part = run.slice(i, Math.min(run.length, i + chunk + 1));
               if (part.length < 3) continue;
-              if (part.some((st) => st.depth < 20)) continue;
+              if (part.some((st) => st.depth < (streetTree ? 14 : 20))) continue;
               for (let shrink = 0; shrink <= 20; shrink += 4) {
                 const poly: Vec[] = [];
                 for (const st of part) {
