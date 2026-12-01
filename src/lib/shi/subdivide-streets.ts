@@ -1122,14 +1122,12 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     }
   }
 
-  // Tile the tract. One lot-depth to the boundary, a street, then back-to-back
-  // lot depths between streets. Connectors tie those streets so a clear field
-  // stays through-connected. A street stops at steep ground or drainage and
-  // that free end becomes a cul-de-sac.
-  const streetV: number[] = [];
-  const streetU: number[] = [];
+  // A clear field is a through-street grid. Steep ground and drainage are not
+  // a bar dropped through that grid: the street runs along their edge and
+  // stops in a bulb. Lot rows are placed later, and only where they touch
+  // a street.
   let lotDepthM = depthTarget;
-  {
+  if (reservationLL.length === 0) {
     const ideal = Math.max(
       34,
       Math.min(150, priorities.moreLots ? depthTarget * 0.78 : depthTarget),
@@ -1150,6 +1148,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       }
     }
     lotDepthM = bestDepth;
+    const streetV: number[] = [];
+    const streetU: number[] = [];
     for (let i = 0; i < bestN; i++) {
       streetV.push(minV + bestDepth + halfRow + i * (2 * bestDepth + rowWidthM));
     }
@@ -1157,7 +1157,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     let nConn = Math.max(2, Math.round(widthU / Math.max(90, block)));
     if (priorities.lessRoad) nConn = 1;
     nConn = Math.min(6, nConn);
-    const uInset = Math.min(bestDepth, Math.max(36, widthU * 0.12));
+    const uInset = Math.min(bestDepth * 0.45, Math.max(halfRow + 10, widthU * 0.05));
     const uLo = minU + uInset + halfRow;
     const uHi = maxU - uInset - halfRow;
     if (!(uHi > uLo + 30)) {
@@ -1183,8 +1183,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         Math.min(maxU - halfRow - 6, entranceU),
       );
     }
-    const uWest = priorities.lessRoad ? minU + halfRow + 4 : Math.min(...streetU);
-    const uEast = priorities.lessRoad ? maxU - halfRow - 4 : Math.max(...streetU);
+    const uWest = minU + halfRow + 6;
+    const uEast = maxU - halfRow - 6;
     const vSouth = Math.min(...streetV);
     const vNorth = Math.max(...streetV);
     for (const vv of streetV) {
@@ -1216,6 +1216,208 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     if (distPointSeg(p, frontage.a, frontage.b) < 24) return true;
     return distToOtherRoads(p, self) < 20;
   };
+
+  // Steep ground and drainage turn the streets. A street is offset along the
+  // reserved edge, one lot deep, and later ends in a bulb. Parallels fill the
+  // open land beside it. Nothing is drawn through the reserved ground.
+  if (reservationLL.length > 0) {
+    const lotD = Math.max(40, Math.min(68, depthTarget * 0.62));
+    lotDepthM = lotD;
+    const offset = lotD + halfRow;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const loop of boundaryLoops) {
+      for (const p of loop) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+    }
+    const span = Math.max(maxX - minX, maxY - minY);
+    const step = Math.max(8, Math.min(16, span / 80));
+    const cols = Math.max(1, Math.ceil((maxX - minX) / step));
+    const rows = Math.max(1, Math.ceil((maxY - minY) / step));
+    const mask: boolean[][] = Array.from({ length: rows }, () =>
+      Array(cols).fill(false),
+    );
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const p = {
+          x: minX + (c + 0.5) * step,
+          y: maxY - (r + 0.5) * step,
+        };
+        const ll = toLatLng(frame, p);
+        if (reservationLL.some((ring) => pointInPolygon(ll, ring))) mask[r]![c] = true;
+      }
+    }
+    const distToReserve = (p: Vec): number => {
+      const ll = toLatLng(frame, p);
+      if (reservationLL.some((r) => pointInPolygon(ll, r))) return 0;
+      let best = Infinity;
+      for (const ring of reservationLL) {
+        const local = ring.map((q) => toLocal(frame, q));
+        for (let i = 0; i < local.length; i++) {
+          const d = distPointSeg(p, local[i]!, local[(i + 1) % local.length]!);
+          if (d < best) best = d;
+        }
+      }
+      return best;
+    };
+    let rowsUsed = 0;
+    let colsUsed = 0;
+    const colHit = Array(cols).fill(false);
+    for (let r = 0; r < rows; r++) {
+      let any = false;
+      for (let c = 0; c < cols; c++) {
+        if (!mask[r]![c]) continue;
+        any = true;
+        colHit[c] = true;
+      }
+      if (any) rowsUsed++;
+    }
+    for (const hit of colHit) if (hit) colsUsed++;
+    const verticalBar = rowsUsed >= colsUsed;
+    type Side = { line: Vec[]; outward: Vec };
+    const sides: Side[] = [];
+    const pushRun = (raw: Vec[], outward: Vec) => {
+      if (raw.length < 2) return;
+      const simp: Vec[] = [raw[0]!];
+      for (let i = 1; i < raw.length; i++) {
+        const prev = simp[simp.length - 1]!;
+        if (len(sub(raw[i]!, prev)) >= step * 0.8) simp.push(raw[i]!);
+      }
+      if (simp.length < 2) return;
+      const run: Vec[] = [];
+      const flush = () => {
+        if (polylineLength(run) > 40) sides.push({ line: run.slice(), outward });
+        run.length = 0;
+      };
+      for (const p of simp) {
+        if (buildable(p) && inParent(p)) run.push(p);
+        else flush();
+      }
+      flush();
+    };
+    if (verticalBar) {
+      let left: Vec[] = [];
+      let right: Vec[] = [];
+      const flush = () => {
+        pushRun(left, { x: -1, y: 0 });
+        pushRun(right, { x: 1, y: 0 });
+        left = [];
+        right = [];
+      };
+      for (let r = 0; r < rows; r++) {
+        let c0 = -1;
+        let c1 = -1;
+        for (let c = 0; c < cols; c++) {
+          if (!mask[r]![c]) continue;
+          if (c0 < 0) c0 = c;
+          c1 = c;
+        }
+        if (c0 < 0) {
+          flush();
+          continue;
+        }
+        const y = maxY - (r + 0.5) * step;
+        left.push({ x: minX + c0 * step - offset, y });
+        right.push({ x: minX + (c1 + 1) * step + offset, y });
+      }
+      flush();
+    } else {
+      let top: Vec[] = [];
+      let bot: Vec[] = [];
+      const flush = () => {
+        pushRun(top, { x: 0, y: 1 });
+        pushRun(bot, { x: 0, y: -1 });
+        top = [];
+        bot = [];
+      };
+      for (let c = 0; c < cols; c++) {
+        let r0 = -1;
+        let r1 = -1;
+        for (let r = 0; r < rows; r++) {
+          if (!mask[r]![c]) continue;
+          if (r0 < 0) r0 = r;
+          r1 = r;
+        }
+        if (r0 < 0) {
+          flush();
+          continue;
+        }
+        const x = minX + (c + 0.5) * step;
+        top.push({ x, y: maxY - r0 * step + offset });
+        bot.push({ x, y: maxY - (r1 + 1) * step - offset });
+      }
+      flush();
+    }
+    for (const side of sides) pushRoad(side.line);
+    const stepOut = lotD * 2 + rowWidthM;
+    const nPar = priorities.lessRoad ? 1 : 2;
+    for (const side of sides) {
+      if (polylineLength(side.line) < 70) continue;
+      for (let k = 1; k <= nPar; k++) {
+        const shifted = side.line.map((p) => add(p, scale(side.outward, stepOut * k)));
+        const run: Vec[] = [];
+        const flush = () => {
+          if (polylineLength(run) > 40) pushRoad(run.slice());
+          run.length = 0;
+        };
+        for (const p of shifted) {
+          if (buildable(p) && inParent(p) && distToReserve(p) > halfRow + 8) run.push(p);
+          else flush();
+        }
+        flush();
+      }
+    }
+    const traceUntilRoad = (a: Vec, b: Vec): Vec[] => {
+      const delta = sub(b, a);
+      const L = len(delta);
+      if (L < 12) return [];
+      const dir = norm(delta);
+      const pts: Vec[] = [];
+      const n = Math.ceil(L / 8);
+      for (let i = 0; i <= n; i++) {
+        const p = add(a, scale(dir, Math.min(L, i * 8)));
+        if (!buildable(p) || !inParent(p)) break;
+        // Cross the outer streets and stop on the street that runs along the green.
+        if (pts.length > 3 && distToReserve(p) < offset + halfRow) {
+          let snap = p;
+          let best = Infinity;
+          for (const cl of roads) {
+            const hit = nearestOnPolyline(p, cl);
+            if (hit && hit.d < best) {
+              best = hit.d;
+              snap = hit.p;
+            }
+          }
+          pts.push(snap);
+          break;
+        }
+        pts.push(p);
+      }
+      return polylineLength(pts) >= 24 ? pts : [];
+    };
+    const crossCount = priorities.lessRoad ? 1 : 2;
+    for (let i = 0; i < crossCount; i++) {
+      const t = crossCount === 1 ? 0.5 : 0.32 + i * 0.36;
+      const pv = minV + t * (maxV - minV);
+      const a = add(origin, add(scale(u, minU + 8), scale(v, pv)));
+      const b = add(origin, add(scale(u, maxU - 8), scale(v, pv)));
+      const link = traceUntilRoad(a, b);
+      if (link.length >= 2) pushRoad(link);
+      const linkBack = traceUntilRoad(b, a);
+      if (linkBack.length >= 2) pushRoad(linkBack);
+    }
+    const fromEntrance = traceUntilRoad(
+      entrance,
+      add(entrance, scale(v, Math.max(60, depthV * 0.8))),
+    );
+    if (fromEntrance.length >= 2) pushRoad(fromEntrance);
+  }
 
   // Snap near misses so a cross street actually meets its connector.
   for (const cl of roads) {
@@ -1270,7 +1472,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     return pts.length >= 2 ? pts : [];
   };
 
-  if (!simpleField || roads.length === 0) {
+  if (reservationLL.length === 0 && (!simpleField || roads.length === 0)) {
     const spine = walkOpen(
       entrance,
       v,
@@ -1464,11 +1666,195 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     }
   }
 
+  // Along a reserved edge the street stops in open ground, not against the
+  // green. Pull the bulb sideways until most of the circle can hold a ring.
+  const capInOpen = (cl: Vec[], end: 0 | 1) => {
+    if (cl.length < 2) return;
+    const tip = cl[end]!;
+    const prev = cl[end === 0 ? 1 : cl.length - 2]!;
+    const toward = norm(sub(tip, prev));
+    const side0 = perp(toward);
+    let best: Vec | null = null;
+    let bestScore = 0;
+    for (const back of [16, 32, 48]) {
+      for (const side of [side0, scale(side0, -1)]) {
+        for (const kick of [14, 26]) {
+          const center = add(
+            add(tip, scale(toward, -back)),
+            scale(side, kick),
+          );
+          if (!buildable(center) || !inParent(center)) continue;
+          let outside = 0;
+          let room = 0;
+          for (let k = 0; k < 12; k++) {
+            const ang = (k / 12) * Math.PI * 2;
+            const rim = {
+              x: center.x + Math.cos(ang) * bulbR,
+              y: center.y + Math.sin(ang) * bulbR,
+            };
+            const lot = {
+              x: center.x + Math.cos(ang) * (bulbR + 34),
+              y: center.y + Math.sin(ang) * (bulbR + 34),
+            };
+            if (!buildable(rim) || !inParent(rim)) outside++;
+            if (
+              buildable(lot) &&
+              inParent(lot) &&
+              distToOtherRoads(lot, cl) > halfRow + 1
+            ) {
+              room++;
+            }
+          }
+          if (outside > 4) continue;
+          const score = room * 5 - outside;
+          if (room >= 7 && score > bestScore) {
+            bestScore = score;
+            best = center;
+          }
+        }
+      }
+    }
+    if (!best) return;
+    for (let i = bulbs.length - 1; i >= 0; i--) {
+      const b = bulbs[i]!;
+      if (len(sub(b.center, tip)) < 56 || len(sub(b.center, best)) < 40) {
+        bulbs.splice(i, 1);
+      }
+    }
+    if (end === 0) cl[0] = best;
+    else cl[cl.length - 1] = best;
+    bulbs.push({ center: best, radius: bulbR });
+  };
+  if (reservationLL.length) {
+    const nearGreen = (p: Vec) => {
+      let best = Infinity;
+      for (const ring of reservationLL) {
+        const local = ring.map((q) => toLocal(frame, q));
+        for (let i = 0; i < local.length; i++) {
+          const d = distPointSeg(p, local[i]!, local[(i + 1) % local.length]!);
+          if (d < best) best = d;
+        }
+      }
+      return best < lotDepthM + halfRow + 28;
+    };
+    for (const cl of roads) {
+      if (polylineLength(cl) < 70) continue;
+      const mid = cl[Math.floor(cl.length / 2)]!;
+      if (!nearGreen(mid)) continue;
+      for (const end of [0, 1] as const) {
+        if (cl.length < 2) continue;
+        if (endpointJoined(cl[end]!, cl)) continue;
+        if (bulbs.some((b) => len(sub(b.center, cl[end]!)) < 14)) continue;
+        capInOpen(cl, end);
+      }
+    }
+  }
+
   // Do not force a bulb onto a street that already connects.
   const realBulbs = bulbs.filter((b) => {
     const onRoad = roads.some((cl) => (nearestOnPolyline(b.center, cl)?.d ?? 99) < 8);
     return onRoad;
   });
+
+  // Land more than one lot deep from every street gets its own street,
+  // tied back to the network, so a row is not left floating off the road.
+  const servePocket = (): boolean => {
+    const step = 22;
+    const reach = halfRow + Math.max(32, lotDepthM) + 8;
+    type Cell = { x: number; y: number; i: number; j: number };
+    const cells: Cell[] = [];
+    const index = new Map<string, number>();
+    for (let uu = minU; uu <= maxU; uu += step) {
+      for (let vv = minV; vv <= maxV; vv += step) {
+        const p = add(origin, add(scale(u, uu), scale(v, vv)));
+        if (!buildable(p) || !inParent(p)) continue;
+        if (distToOtherRoads(p, null) < reach) continue;
+        const i = Math.round(uu / step);
+        const j = Math.round(vv / step);
+        index.set(`${i},${j}`, cells.length);
+        cells.push({ x: p.x, y: p.y, i, j });
+      }
+    }
+    const seen = new Set<number>();
+    let best: Cell[] | null = null;
+    for (let s = 0; s < cells.length; s++) {
+      if (seen.has(s)) continue;
+      const comp: Cell[] = [];
+      const q = [s];
+      seen.add(s);
+      while (q.length) {
+        const k = q.pop()!;
+        comp.push(cells[k]!);
+        const c = cells[k]!;
+        for (const [di, dj] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          const nb = index.get(`${c.i + di},${c.j + dj}`);
+          if (nb == null || seen.has(nb)) continue;
+          seen.add(nb);
+          q.push(nb);
+        }
+      }
+      if (comp.length * step * step < 4200) continue;
+      if (!best || comp.length > best.length) best = comp;
+    }
+    if (!best) return false;
+    let minPu = Infinity;
+    let maxPu = -Infinity;
+    let minPv = Infinity;
+    let maxPv = -Infinity;
+    for (const c of best) {
+      const d = sub({ x: c.x, y: c.y }, origin);
+      const pu = dot(d, u);
+      const pv = dot(d, v);
+      if (pu < minPu) minPu = pu;
+      if (pu > maxPu) maxPu = pu;
+      if (pv < minPv) minPv = pv;
+      if (pv > maxPv) maxPv = pv;
+    }
+    const horizontal = maxPu - minPu >= maxPv - minPv;
+    const a = horizontal
+      ? add(origin, add(scale(u, minPu + 8), scale(v, (minPv + maxPv) / 2)))
+      : add(origin, add(scale(u, (minPu + maxPu) / 2), scale(v, minPv + 8)));
+    const b = horizontal
+      ? add(origin, add(scale(u, maxPu - 8), scale(v, (minPv + maxPv) / 2)))
+      : add(origin, add(scale(u, (minPu + maxPu) / 2), scale(v, maxPv - 8)));
+    const segs = traceLine(a, b).sort(
+      (p, q) => polylineLength(q) - polylineLength(p),
+    );
+    const seg = segs[0];
+    if (!seg || polylineLength(seg) < 40) return false;
+    let conn: Vec[] | null = null;
+    let connD = Infinity;
+    for (const pt of [seg[0]!, seg[seg.length - 1]!, seg[Math.floor(seg.length / 2)]!]) {
+      let np: Vec | null = null;
+      let nd = Infinity;
+      for (const cl of roads) {
+        const hit = nearestOnPolyline(pt, cl);
+        if (hit && hit.d < nd) {
+          nd = hit.d;
+          np = hit.p;
+        }
+      }
+      if (!np || nd < 12 || nd > 280 || nd >= connD) continue;
+      const link = traceLine(np, pt).sort(
+        (p, q) => polylineLength(q) - polylineLength(p),
+      )[0];
+      if (link && polylineLength(link) > 16) {
+        connD = nd;
+        conn = link;
+      }
+    }
+    pushRoad(seg);
+    if (conn) pushRoad(conn);
+    return true;
+  };
+  for (let pocketN = 0; pocketN < 4; pocketN++) {
+    if (!servePocket()) break;
+  }
 
   const stamp = new Map<string, "road" | "lot" | "hold">();
   const cell = 6;
@@ -1815,71 +2201,108 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     const ll = corners.map((p) => toLatLng(frame, p));
     const acres = acresOfRing(ll);
     const acreFloor = priorities.moreLots
-      ? lotGoals.minAcres * 0.4
-      : lotGoals.minAcres * 0.45;
-    if (acres + 1e-6 < Math.max(0.28, acreFloor)) return;
+      ? lotGoals.minAcres * 0.32
+      : lotGoals.minAcres * 0.36;
+    const aroundBulb = realBulbs.some((b) => {
+      const c = centroid(corners);
+      const d = len(sub(c, b.center));
+      return d > b.radius * 0.8 && d < b.radius + 64;
+    });
+    const floor = aroundBulb ? 0.2 : Math.max(0.28, acreFloor);
+    if (acres + 1e-6 < floor) return;
     if (acres > targetAcres * 2.6) return;
     if (resLots.length >= maxLots) return;
-    for (const s of sampleInside(corners)) stamp.set(keyOf(s), "lot");
+    // Stamp the core only, so two lots that meet at a back line do not
+    // knock each other out through a shared grid cell.
+    for (const s of sampleInside(corners)) {
+      let edge = Infinity;
+      for (let i = 0; i < corners.length; i++) {
+        const d = distPointSeg(s, corners[i]!, corners[(i + 1) % corners.length]!);
+        if (d < edge) edge = d;
+      }
+      if (edge < 6) continue;
+      stamp.set(keyOf(s), "lot");
+    }
     resLots.push({ ring: ll, acres });
   };
 
-  const clearance = (originP: Vec, dir: Vec, maxD: number): number => {
-    let last = 0;
-    for (let d = 6; d <= maxD; d += 4) {
-      const p = add(originP, scale(dir, d));
-      if (!buildable(p)) break;
-      const mark = stamp.get(keyOf(p));
-      if (mark === "lot" || mark === "hold") break;
-      if (hitsRoad(p) && d > 8) break;
-      last = d;
-    }
-    return last;
-  };
-
   if (goal !== "commercial") {
-    // Cul-de-sac lots first: narrow at the curb, wider at the back.
-    for (const bulb of realBulbs) {
-      let approach = v;
-      let bestD = Infinity;
-      for (const cl of roads) {
-        const hit = nearestOnPolyline(bulb.center, cl);
-        if (!hit || hit.d > 10) continue;
-        const along = pointAlong(cl, Math.max(0, polylineLength(cl) - 8));
-        if (!along) continue;
-        const d = len(sub(along.p, bulb.center));
-        if (d < bestD) {
-          bestD = d;
-          approach = along.along;
+    const touchesStreet = (poly: Vec[]): boolean => {
+      let bestRoad = Infinity;
+      let bestBulb = Infinity;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i]!;
+        const b = poly[(i + 1) % poly.length]!;
+        for (let t = 0; t <= 1; t += 0.5) {
+          const p = lerp(a, b, t);
+          const d = distToOtherRoads(p, null);
+          if (d < bestRoad) bestRoad = d;
+          for (const bulb of realBulbs) {
+            const gap = Math.abs(len(sub(p, bulb.center)) - bulb.radius);
+            if (gap < bestBulb) bestBulb = gap;
+          }
         }
       }
-      const base = Math.atan2(approach.y, approach.x);
-      const start = base + 0.85;
-      const sweep = Math.PI * 2 - 1.7;
-      const arcFront = bulb.radius + 3.2;
+      return bestRoad <= halfRow + 16 || bestBulb <= 8;
+    };
+    const tryLot = (corners: Vec[]) => {
+      if (corners.length < 3 || Math.abs(ringArea(corners)) < 300) return;
+      if (!touchesStreet(corners) || !lotOk(corners)) return;
+      acceptLot(corners);
+    };
+
+    // A ring around each bulb: narrow at the curb, wider at the back.
+    for (const bulb of realBulbs) {
+      let stem = Math.atan2(v.y, v.x);
+      let bestStem = Infinity;
+      for (const cl of roads) {
+        const total = polylineLength(cl);
+        for (let d = 0; d <= total; d += 8) {
+          const at = pointAlong(cl, d);
+          if (!at) continue;
+          const dist = len(sub(at.p, bulb.center));
+          if (dist > bulb.radius + 1 && dist < bulb.radius + 24 && dist < bestStem) {
+            bestStem = dist;
+            stem = Math.atan2(at.p.y - bulb.center.y, at.p.x - bulb.center.x);
+          }
+        }
+      }
+      const gap = 0.7;
+      const sweep = Math.PI * 2 - gap;
       const count = 5;
-      const stepA = sweep / count;
+      const inner = bulb.radius + 2.2;
       for (let i = 0; i < count; i++) {
         if (resLots.length >= maxLots) break;
-        const a0 = start + i * stepA;
-        const a1 = a0 + stepA;
+        const a0 = stem + gap / 2 + (sweep * i) / count;
+        const a1 = stem + gap / 2 + (sweep * (i + 1)) / count;
         const bis = (a0 + a1) / 2;
-        const outward = { x: Math.cos(bis), y: Math.sin(bis) };
-        const curb = add(bulb.center, scale(outward, arcFront));
-        const room = clearance(curb, outward, depthTarget);
-        // Size the wedge to the target acres so it stays narrow at the curb.
-        const outerWant = Math.sqrt(
-          arcFront * arcFront + (2 * lotArea) / Math.max(stepA, 0.2),
-        );
-        const depth = Math.min(room, 58, Math.max(36, outerWant - arcFront));
-        if (depth < 28 || room < 28) continue;
-        const outer = arcFront + depth;
+        const dir = { x: Math.cos(bis), y: Math.sin(bis) };
+        let outer = inner + 24;
+        while (outer < inner + 58) {
+          const p = add(bulb.center, scale(dir, outer + 3));
+          if (!inParent(p) || !buildable(p)) break;
+          let blocking = false;
+          for (const cl of roads) {
+            const hit = nearestOnPolyline(p, cl);
+            if (
+              hit &&
+              hit.d < halfRow + 1 &&
+              len(sub(hit.p, bulb.center)) > bulb.radius + 6
+            ) {
+              blocking = true;
+              break;
+            }
+          }
+          if (blocking) break;
+          outer += 3;
+        }
+        if (outer < inner + 16) continue;
         const wedge: Vec[] = [];
         for (const t of [0, 0.5, 1]) {
           const ang = a0 + (a1 - a0) * t;
           wedge.push({
-            x: bulb.center.x + Math.cos(ang) * arcFront,
-            y: bulb.center.y + Math.sin(ang) * arcFront,
+            x: bulb.center.x + Math.cos(ang) * inner,
+            y: bulb.center.y + Math.sin(ang) * inner,
           });
         }
         for (const t of [1, 0.5, 0]) {
@@ -1889,161 +2312,265 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
             y: bulb.center.y + Math.sin(ang) * outer,
           });
         }
-        if (!lotOk(wedge)) continue;
-        acceptLot(wedge);
+        let pie = wedge;
+        if (!wedge.every((p) => inParent(p) && buildable(p))) {
+          let best: Vec[] | null = null;
+          let bestA = 0;
+          for (const loop of boundaryLoops) {
+            const clipped = clipToConvex(loop, wedge);
+            const area = Math.abs(ringArea(clipped));
+            if (clipped.length >= 3 && area > bestA) {
+              best = clipped;
+              bestA = area;
+            }
+          }
+          if (!best || bestA < 220) continue;
+          pie = best;
+        }
+        const ll = pie.map((p) => toLatLng(frame, p));
+        if (!ll.every((p) => pointInAny(rings, p))) continue;
+        if (ll.some((p) => reservationLL.some((r) => pointInPolygon(p, r)))) continue;
+        const samples = sampleInside(pie);
+        if (samples.length < 3) continue;
+        let bad = false;
+        for (const s of samples) {
+          if (!inParent(s)) {
+            bad = true;
+            break;
+          }
+          const mark = stamp.get(keyOf(s));
+          if (mark === "lot" || mark === "hold") {
+            bad = true;
+            break;
+          }
+          const sll = toLatLng(frame, s);
+          if (reservationLL.some((r) => pointInPolygon(sll, r))) {
+            bad = true;
+            break;
+          }
+          if (hitsRoad(s) && len(sub(s, bulb.center)) > bulb.radius + 8) {
+            bad = true;
+            break;
+          }
+        }
+        if (bad || !touchesStreet(pie)) continue;
+        acceptLot(pie);
       }
     }
 
-
-    const puOf = (p: Vec) => dot(sub(p, origin), u);
-    const pvOf = (p: Vec) => dot(sub(p, origin), v);
-    const uvAt = (uu: number, vv: number) =>
-      add(origin, add(scale(u, uu), scale(v, vv)));
-    const uvBox = (ua: number, ub: number, va: number, vb: number): Vec[] => [
-      uvAt(ua, va),
-      uvAt(ub, va),
-      uvAt(ub, vb),
-      uvAt(ua, vb),
-    ];
-    const clipBox = (box: Vec[]): Vec[][] => {
-      const out: Vec[][] = [];
-      for (const loop of boundaryLoops) {
-        const clipped = clipToConvex(loop, box);
-        if (clipped.length >= 3 && Math.abs(ringArea(clipped)) > 70) out.push(clipped);
+    const placeRibbons = () => {
+      for (const cl of roads) {
+        const total = polylineLength(cl);
+        if (total < 18) continue;
+        for (const side of [1, -1] as const) {
+          let cursor = 3;
+          let guard = 0;
+          const bulbClear = (b: { radius: number }) => b.radius * 0.15 + 6;
+          while (cursor < total - 6 && resLots.length < maxLots && guard++ < 240) {
+            const clearAt = (s: number) => {
+              const at = pointAlong(cl, Math.max(0, Math.min(total - 0.5, s)));
+              if (!at) return false;
+              const nrm = scale(perp(at.along), side);
+              const inner = add(at.p, scale(nrm, halfRow + 2.4));
+              const outer = add(at.p, scale(nrm, halfRow + 22));
+              if (!buildable(inner) || !inParent(inner)) return false;
+              if (!buildable(outer) || !inParent(outer)) return false;
+              if (distToOtherRoads(inner, cl) < halfRow + 1.5) return false;
+              if (
+                realBulbs.some(
+                  (b) => len(sub(inner, b.center)) < b.radius + bulbClear(b),
+                )
+              ) {
+                return false;
+              }
+              return true;
+            };
+            if (!clearAt(cursor + 2)) {
+              cursor += 7;
+              continue;
+            }
+            let end = Math.min(total - 2, cursor + frontageM);
+            while (end > cursor + frontageM * 0.4 && !clearAt(end - 1)) end -= 4;
+            if (end < cursor + frontageM * 0.4) {
+              cursor += 8;
+              continue;
+            }
+            const a = pointAlong(cl, cursor);
+            const bpt = pointAlong(cl, end);
+            if (!a || !bpt) break;
+            const n0 = norm(scale(perp(a.along), side));
+            const n1 = norm(scale(perp(bpt.along), side));
+            const innerOff = halfRow + 1.7;
+            let depth = 16;
+            const mid = lerp(a.p, bpt.p, 0.5);
+            const nmid = norm(add(n0, n1));
+            // One lot deep, so the opposite row can front the next street.
+            const cap = Math.max(34, lotDepthM * 0.98);
+            while (depth < cap) {
+              const edge = innerOff + depth;
+              const probes = [
+                add(mid, scale(nmid, edge)),
+                add(a.p, scale(n0, edge)),
+                add(bpt.p, scale(n1, edge)),
+              ];
+              const blocked = probes.some(
+                (p) =>
+                  !buildable(p) ||
+                  !inParent(p) ||
+                  distToOtherRoads(p, cl) < halfRow + 3.5 ||
+                  realBulbs.some((bb) => len(sub(p, bb.center)) < bb.radius + 3),
+              );
+              if (blocked) break;
+              depth += 4;
+            }
+            if (depth < 24) {
+              cursor = end + 4;
+              continue;
+            }
+            const quad = [
+              add(a.p, scale(n0, innerOff)),
+              add(bpt.p, scale(n1, innerOff)),
+              add(bpt.p, scale(n1, innerOff + depth)),
+              add(a.p, scale(n0, innerOff + depth)),
+            ];
+            let placed = false;
+            const candidates: Vec[][] = [];
+            if (quad.every((p) => inParent(p) && buildable(p))) candidates.push(quad);
+            for (const keep of [0.82, 0.64, 0.48]) {
+              const shrunk = [
+                quad[0]!,
+                quad[1]!,
+                lerp(quad[1]!, quad[2]!, keep),
+                lerp(quad[0]!, quad[3]!, keep),
+              ];
+              if (shrunk.every((p) => inParent(p) && buildable(p))) candidates.push(shrunk);
+            }
+            const loops = [...boundaryLoops].sort(
+              (p, q) => Math.abs(ringArea(q)) - Math.abs(ringArea(p)),
+            );
+            for (const loop of loops) {
+              for (const src of [quad, ...candidates]) {
+                const clipped = clipToConvex(loop, src);
+                if (clipped.length >= 3 && Math.abs(ringArea(clipped)) >= 340) {
+                  candidates.push(clipped);
+                }
+              }
+            }
+            for (const cand of candidates) {
+              const before = resLots.length;
+              tryLot(cand);
+              if (resLots.length > before) {
+                placed = true;
+                break;
+              }
+            }
+            cursor = placed ? end + 0.4 : end + 8;
+          }
+        }
       }
-      return out;
     };
-    const samplePoly = (poly: Vec[]): Vec[] => {
-      const xs = poly.map((p) => p.x);
-      const ys = poly.map((p) => p.y);
+    placeRibbons();
+
+    // A bend that leaves buildable ground becomes a lot when that ground
+    // touches a street, and open green when it does not. Never a blank hole.
+    {
       let minX = Infinity;
       let maxX = -Infinity;
       let minY = Infinity;
       let maxY = -Infinity;
-      for (const p of poly) {
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-      }
-      const out: Vec[] = [];
-      const step = Math.max(6, Math.min(14, (maxX - minX) / 4));
-      for (let x = minX; x <= maxX; x += step) {
-        for (let y = minY; y <= maxY; y += step) {
-          const p = { x, y };
-          if (pointInPolyLocal(p, poly)) out.push(p);
+      for (const loop of boundaryLoops) {
+        for (const p of loop) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
         }
       }
-      out.push(centroid(poly));
-      return out;
-    };
-    const blockedSample = (p: Vec) => {
-      if (!inParent(p)) return true;
-      const ll = toLatLng(frame, p);
-      return reservationLL.some((r) => pointInPolygon(ll, r));
-    };
-    const clearEnough = (poly: Vec[]) => {
-      const samples = samplePoly(poly);
-      if (samples.length < 3) return false;
-      let bad = 0;
-      for (const s of samples) if (blockedSample(s)) bad++;
-      return bad / samples.length <= 0.14;
-    };
-    const curbGap = halfRow + 2.2;
-    const slotsBetween = (lines: number[], lo: number, hi: number) => {
-      const sorted = [...lines].sort((a, b) => a - b);
-      const slots: [number, number][] = [];
-      let cursor = lo;
-      for (const line of sorted) {
-        const before = line - curbGap;
-        if (before - cursor > 16) slots.push([cursor, before]);
-        cursor = line + curbGap;
-      }
-      if (hi - cursor > 16) slots.push([cursor, hi]);
-      return slots;
-    };
-    const splitDeep = (slots: [number, number][]) => {
-      const out: [number, number][] = [];
-      for (const [a, b] of slots) {
-        if (b - a > lotDepthM * 1.35) {
-          const mid = (a + b) / 2;
-          out.push([a, mid], [mid, b]);
-        } else out.push([a, b]);
-      }
-      return out;
-    };
-    const vSlots = splitDeep(slotsBetween(streetV, minV, maxV));
-    const uSlots = slotsBetween(streetU, minU, maxU);
-    const nearBulb = (p: Vec) =>
-      realBulbs.some((b) => len(sub(p, b.center)) < b.radius + 5);
-    const openRuns = (ua: number, ub: number, va: number, vb: number) => {
-      const mid = (va + vb) / 2;
-      const step = 10;
-      const runs: [number, number][] = [];
-      let start: number | null = null;
-      for (let uu = ua; uu <= ub + 0.1; uu += step) {
-        const ok = !blockedSample(uvAt(Math.min(uu, ub), mid));
-        if (ok && start == null) start = uu;
-        if (!ok && start != null) {
-          runs.push([start, uu - step]);
-          start = null;
+      const span = Math.max(maxX - minX, maxY - minY, 1);
+      const step = Math.max(14, Math.min(32, span / 48));
+      const cols = Math.max(1, Math.ceil((maxX - minX) / step));
+      const rows = Math.max(1, Math.ceil((maxY - minY) / step));
+      const open: boolean[][] = Array.from({ length: rows }, () =>
+        Array(cols).fill(false),
+      );
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const p = {
+            x: minX + (c + 0.5) * step,
+            y: maxY - (r + 0.5) * step,
+          };
+          if (!buildable(p) || !inParent(p)) continue;
+          const mark = stamp.get(keyOf(p));
+          if (mark === "lot" || mark === "hold" || mark === "road") continue;
+          if (hitsRoad(p) || distToOtherRoads(p, null) <= halfRow + 2) continue;
+          open[r]![c] = true;
         }
       }
-      if (start != null) runs.push([start, ub]);
-      return runs.filter(([a, b]) => b - a > 16);
-    };
-    for (const [v0, v1] of vSlots) {
-      for (const [u0, u1] of uSlots) {
-        if (resLots.length >= maxLots) break;
-        const pieces = openRuns(u0, u1, v0, v1);
-        const ranges = pieces.length ? pieces : ([[u0, u1]] as [number, number][]);
-        for (const [ua, ub] of ranges) {
-        if (resLots.length >= maxLots) break;
-        const alongU = ub - ua >= (v1 - v0) * 0.85;
-        const span0 = alongU ? ua : v0;
-        const span1 = alongU ? ub : v1;
-        let t = span0;
-        let guard = 0;
-        while (t < span1 - 10 && resLots.length < maxLots && guard++ < 80) {
-          let t1 = Math.min(span1, t + frontageM);
-          if (span1 - t1 < frontageM * 0.4) t1 = span1;
-          const box = alongU ? uvBox(t, t1, v0, v1) : uvBox(ua, ub, t, t1);
-          const prev = t;
-          t = t1;
-          if (t <= prev + 0.5) break;
-          for (const raw of clipBox(box)) {
-            if (resLots.length >= maxLots) break;
-            let poly = raw;
-            if (!clearEnough(poly)) {
-              const open = samplePoly(poly).filter((s) => !blockedSample(s));
-              if (open.length < 4) continue;
-              let a = Infinity;
-              let b = -Infinity;
-              let c = Infinity;
-              let d = -Infinity;
-              for (const s of open) {
-                const su = puOf(s);
-                const sv = pvOf(s);
-                if (su < a) a = su;
-                if (su > b) b = su;
-                if (sv < c) c = sv;
-                if (sv > d) d = sv;
-              }
-              if (b - a < 14 || d - c < 14) continue;
-              const again = clipBox(uvBox(a + 1.2, b - 1.2, c + 1.2, d - 1.2));
-              const next = again.sort(
-                (p, q) => Math.abs(ringArea(q)) - Math.abs(ringArea(p)),
-              )[0];
-              if (!next || !clearEnough(next)) continue;
-              poly = next;
+      const seen = new Set<string>();
+      const corner = (col: number, row: number, cx: number, cy: number) => ({
+        x: minX + (col + cx) * step,
+        y: maxY - (row + cy) * step,
+      });
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (!open[r]![c] || seen.has(`${c},${r}`)) continue;
+          const comp: { c: number; r: number }[] = [];
+          const q = [{ c, r }];
+          seen.add(`${c},${r}`);
+          while (q.length) {
+            const cur = q.pop()!;
+            comp.push(cur);
+            for (const [dc, dr] of [
+              [1, 0],
+              [-1, 0],
+              [0, 1],
+              [0, -1],
+            ] as const) {
+              const nc = cur.c + dc;
+              const nr = cur.r + dr;
+              if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+              if (!open[nr]![nc] || seen.has(`${nc},${nr}`)) continue;
+              seen.add(`${nc},${nr}`);
+              q.push({ c: nc, r: nr });
             }
-            const shrunk = insetTowardCentroid(poly, 0.85);
-            if (shrunk.length < 3) continue;
-            if (nearBulb(centroid(shrunk))) continue;
-            if (!lotOk(shrunk)) continue;
-            acceptLot(shrunk);
           }
-        }
+          if (comp.length * step * step < 1100) continue;
+          const hole: boolean[][] = Array.from({ length: rows }, () =>
+            Array(cols).fill(false),
+          );
+          let nearRoad = Infinity;
+          for (const cell of comp) {
+            hole[cell.r]![cell.c] = true;
+            const p = {
+              x: minX + (cell.c + 0.5) * step,
+              y: maxY - (cell.r + 0.5) * step,
+            };
+            nearRoad = Math.min(nearRoad, distToOtherRoads(p, null));
+          }
+          const polys = maskToRings(hole, cols, rows, corner);
+          if (nearRoad <= halfRow + 40) {
+            for (const poly of polys) tryLot(poly);
+            continue;
+          }
+          if (!reservationLL.length) continue;
+          for (const poly of polys) {
+            const ll = pullRing(poly);
+            if (!ll) continue;
+            const acres = acresOfRing(ll);
+            if (acres < 0.2) continue;
+            greenAcres += acres;
+            const n = features.filter((f) => f.properties.kind === "green").length + 1;
+            features.push(
+              polyFeature(ll, {
+                kind: "green",
+                id: `G${n}`,
+                label: `Open ground · ${acres.toFixed(2)} ac`,
+                acres: Number(acres.toFixed(4)),
+                honesty: "Assumption",
+                altId,
+              }),
+            );
+          }
         }
       }
     }
