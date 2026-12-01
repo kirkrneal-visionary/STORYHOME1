@@ -1217,9 +1217,9 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     return distToOtherRoads(p, self) < 20;
   };
 
-  // Steep ground and drainage turn the streets. A street is offset along the
-  // reserved edge, one lot deep, and later ends in a bulb. Parallels fill the
-  // open land beside it. Nothing is drawn through the reserved ground.
+  // Steep ground and drainage turn the streets. One street runs along each
+  // edge of the reserved ground and later stops in a bulb. No parallel grid
+  // and no cross street through the lots. Nothing is drawn through the reserved ground.
   if (reservationLL.length > 0) {
     const lotD = Math.max(40, Math.min(68, depthTarget * 0.62));
     lotDepthM = lotD;
@@ -1253,19 +1253,6 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         if (reservationLL.some((ring) => pointInPolygon(ll, ring))) mask[r]![c] = true;
       }
     }
-    const distToReserve = (p: Vec): number => {
-      const ll = toLatLng(frame, p);
-      if (reservationLL.some((r) => pointInPolygon(ll, r))) return 0;
-      let best = Infinity;
-      for (const ring of reservationLL) {
-        const local = ring.map((q) => toLocal(frame, q));
-        for (let i = 0; i < local.length; i++) {
-          const d = distPointSeg(p, local[i]!, local[(i + 1) % local.length]!);
-          if (d < best) best = d;
-        }
-      }
-      return best;
-    };
     let rowsUsed = 0;
     let colsUsed = 0;
     const colHit = Array(cols).fill(false);
@@ -1355,68 +1342,27 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       flush();
     }
     for (const side of sides) pushRoad(side.line);
-    const stepOut = lotD * 2 + rowWidthM;
-    const nPar = priorities.lessRoad ? 1 : 2;
-    for (const side of sides) {
-      if (polylineLength(side.line) < 70) continue;
-      for (let k = 1; k <= nPar; k++) {
-        const shifted = side.line.map((p) => add(p, scale(side.outward, stepOut * k)));
-        const run: Vec[] = [];
-        const flush = () => {
-          if (polylineLength(run) > 40) pushRoad(run.slice());
-          run.length = 0;
-        };
-        for (const p of shifted) {
-          if (buildable(p) && inParent(p) && distToReserve(p) > halfRow + 8) run.push(p);
-          else flush();
-        }
-        flush();
+    // One link from the entrance to the nearest edge street. It stops at
+    // that street. It does not cross the green or cut through a lot row.
+    let linkTo: Vec | null = null;
+    let linkD = Infinity;
+    for (const cl of roads) {
+      const hit = nearestOnPolyline(entrance, cl);
+      if (hit && hit.d < linkD) {
+        linkD = hit.d;
+        linkTo = hit.p;
       }
     }
-    const traceUntilRoad = (a: Vec, b: Vec): Vec[] => {
-      const delta = sub(b, a);
-      const L = len(delta);
-      if (L < 12) return [];
-      const dir = norm(delta);
-      const pts: Vec[] = [];
-      const n = Math.ceil(L / 8);
-      for (let i = 0; i <= n; i++) {
-        const p = add(a, scale(dir, Math.min(L, i * 8)));
-        if (!buildable(p) || !inParent(p)) break;
-        // Cross the outer streets and stop on the street that runs along the green.
-        if (pts.length > 3 && distToReserve(p) < offset + halfRow) {
-          let snap = p;
-          let best = Infinity;
-          for (const cl of roads) {
-            const hit = nearestOnPolyline(p, cl);
-            if (hit && hit.d < best) {
-              best = hit.d;
-              snap = hit.p;
-            }
-          }
-          pts.push(snap);
-          break;
-        }
-        pts.push(p);
+    if (linkTo && linkD > 16) {
+      for (const seg of traceLine(entrance, linkTo)) {
+        const start = seg[0]!;
+        const end = seg[seg.length - 1]!;
+        const reachesRoad =
+          distToOtherRoads(start, null) < 28 || distToOtherRoads(end, null) < 28;
+        const fromGate = len(sub(start, entrance)) < 24 || len(sub(end, entrance)) < 24;
+        if (fromGate && reachesRoad) pushRoad(seg);
       }
-      return polylineLength(pts) >= 24 ? pts : [];
-    };
-    const crossCount = priorities.lessRoad ? 1 : 2;
-    for (let i = 0; i < crossCount; i++) {
-      const t = crossCount === 1 ? 0.5 : 0.32 + i * 0.36;
-      const pv = minV + t * (maxV - minV);
-      const a = add(origin, add(scale(u, minU + 8), scale(v, pv)));
-      const b = add(origin, add(scale(u, maxU - 8), scale(v, pv)));
-      const link = traceUntilRoad(a, b);
-      if (link.length >= 2) pushRoad(link);
-      const linkBack = traceUntilRoad(b, a);
-      if (linkBack.length >= 2) pushRoad(linkBack);
     }
-    const fromEntrance = traceUntilRoad(
-      entrance,
-      add(entrance, scale(v, Math.max(60, depthV * 0.8))),
-    );
-    if (fromEntrance.length >= 2) pushRoad(fromEntrance);
   }
 
   // Snap near misses so a cross street actually meets its connector.
@@ -1666,87 +1612,29 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     }
   }
 
-  // Along a reserved edge the street stops in open ground, not against the
-  // green. Pull the bulb sideways until most of the circle can hold a ring.
-  const capInOpen = (cl: Vec[], end: 0 | 1) => {
-    if (cl.length < 2) return;
-    const tip = cl[end]!;
-    const prev = cl[end === 0 ? 1 : cl.length - 2]!;
-    const toward = norm(sub(tip, prev));
-    const side0 = perp(toward);
-    let best: Vec | null = null;
-    let bestScore = 0;
-    for (const back of [16, 32, 48]) {
-      for (const side of [side0, scale(side0, -1)]) {
-        for (const kick of [14, 26]) {
-          const center = add(
-            add(tip, scale(toward, -back)),
-            scale(side, kick),
-          );
-          if (!buildable(center) || !inParent(center)) continue;
-          let outside = 0;
-          let room = 0;
-          for (let k = 0; k < 12; k++) {
-            const ang = (k / 12) * Math.PI * 2;
-            const rim = {
-              x: center.x + Math.cos(ang) * bulbR,
-              y: center.y + Math.sin(ang) * bulbR,
-            };
-            const lot = {
-              x: center.x + Math.cos(ang) * (bulbR + 34),
-              y: center.y + Math.sin(ang) * (bulbR + 34),
-            };
-            if (!buildable(rim) || !inParent(rim)) outside++;
-            if (
-              buildable(lot) &&
-              inParent(lot) &&
-              distToOtherRoads(lot, cl) > halfRow + 1
-            ) {
-              room++;
-            }
-          }
-          if (outside > 4) continue;
-          const score = room * 5 - outside;
-          if (room >= 7 && score > bestScore) {
-            bestScore = score;
-            best = center;
-          }
-        }
-      }
-    }
-    if (!best) return;
-    for (let i = bulbs.length - 1; i >= 0; i--) {
-      const b = bulbs[i]!;
-      if (len(sub(b.center, tip)) < 56 || len(sub(b.center, best)) < 40) {
-        bulbs.splice(i, 1);
-      }
-    }
-    if (end === 0) cl[0] = best;
-    else cl[cl.length - 1] = best;
-    bulbs.push({ center: best, radius: bulbR });
-  };
+  // Two bulbs, on the centerline, at the free end of each edge street.
+  // A sideways kick put the pavement through the wedge lots, so the bulb
+  // stays on the street.
   if (reservationLL.length) {
-    const nearGreen = (p: Vec) => {
-      let best = Infinity;
-      for (const ring of reservationLL) {
-        const local = ring.map((q) => toLocal(frame, q));
-        for (let i = 0; i < local.length; i++) {
-          const d = distPointSeg(p, local[i]!, local[(i + 1) % local.length]!);
-          if (d < best) best = d;
-        }
-      }
-      return best < lotDepthM + halfRow + 28;
-    };
-    for (const cl of roads) {
-      if (polylineLength(cl) < 70) continue;
-      const mid = cl[Math.floor(cl.length / 2)]!;
-      if (!nearGreen(mid)) continue;
-      for (const end of [0, 1] as const) {
-        if (cl.length < 2) continue;
-        if (endpointJoined(cl[end]!, cl)) continue;
-        if (bulbs.some((b) => len(sub(b.center, cl[end]!)) < 14)) continue;
-        capInOpen(cl, end);
-      }
+    bulbs.length = 0;
+    const ranked = roads
+      .filter((cl) => polylineLength(cl) >= 80)
+      .sort((a, b) => polylineLength(b) - polylineLength(a));
+    let made = 0;
+    for (const cl of ranked) {
+      if (made >= 2) break;
+      if (cl.length < 2) continue;
+      const ends: Array<0 | 1> = [0, 1];
+      const free = ends.filter((e) => !endpointJoined(cl[e]!, cl));
+      if (!free.length) continue;
+      free.sort((a, b) => {
+        const pa = cl[a === 0 ? 0 : cl.length - 1]!;
+        const pb = cl[b === 0 ? 0 : cl.length - 1]!;
+        return len(sub(pb, entrance)) - len(sub(pa, entrance));
+      });
+      const before = bulbs.length;
+      capFreeEnd(cl, free[0]!);
+      if (bulbs.length > before) made += 1;
     }
   }
 
@@ -1853,6 +1741,9 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     return true;
   };
   for (let pocketN = 0; pocketN < 4; pocketN++) {
+    // Extra pocket streets on a ravine are what pushed the network past
+    // 10,000 ft. The edge streets already serve that land.
+    if (reservationLL.length > 0) break;
     if (!servePocket()) break;
   }
 
@@ -2200,17 +2091,17 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   const acceptLot = (corners: Vec[]) => {
     const ll = corners.map((p) => toLatLng(frame, p));
     const acres = acresOfRing(ll);
-    const acreFloor = priorities.moreLots
-      ? lotGoals.minAcres * 0.32
-      : lotGoals.minAcres * 0.36;
-    const aroundBulb = realBulbs.some((b) => {
-      const c = centroid(corners);
-      const d = len(sub(c, b.center));
-      return d > b.radius * 0.8 && d < b.radius + 64;
-    });
-    const floor = aroundBulb ? 0.2 : Math.max(0.28, acreFloor);
-    if (acres + 1e-6 < floor) return;
+    // A sliver under about 0.4 ac is dropped. Bulb lots use the same floor.
+    if (acres + 1e-6 < 0.4) return;
     if (acres > targetAcres * 2.6) return;
+    const xs = corners.map((p) => p.x);
+    const ys = corners.map((p) => p.y);
+    const spanX = Math.max(...xs) - Math.min(...xs);
+    const spanY = Math.max(...ys) - Math.min(...ys);
+    const longSide = Math.max(spanX, spanY);
+    const shortSide = Math.max(1, Math.min(spanX, spanY));
+    // One tall column along a street is not a lot row.
+    if (longSide > 140 && longSide > shortSide * 3.5) return;
     if (resLots.length >= maxLots) return;
     // Stamp the core only, so two lots that meet at a back line do not
     // knock each other out through a shared grid cell.
@@ -2249,6 +2140,80 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       if (corners.length < 3 || Math.abs(ringArea(corners)) < 300) return;
       if (!touchesStreet(corners) || !lotOk(corners)) return;
       acceptLot(corners);
+    };
+
+    // A leftover strip that runs the length of a street is cut into fronting
+    // lots. A single column is not kept.
+    const placeHole = (poly: Vec[]) => {
+      if (poly.length < 3) return;
+      const xs = poly.map((p) => p.x);
+      const ys = poly.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const w = maxX - minX;
+      const h = maxY - minY;
+      const longSide = Math.max(w, h);
+      const shortSide = Math.min(w, h);
+      if (longSide < 120 || longSide < shortSide * 2.8) {
+        tryLot(poly);
+        return;
+      }
+      const vertical = h >= w;
+      const start = vertical ? minY : minX;
+      const end = vertical ? maxY : maxX;
+      const depth = Math.max(1, vertical ? w : h);
+      let cursor = start;
+      let guard = 0;
+      while (cursor < end - 8 && resLots.length < maxLots && guard++ < 40) {
+        let cut = Math.min(end, cursor + Math.max(frontageM, 40));
+        let piece: Vec[] = [];
+        let acres = 0;
+        while (cut <= end + 0.1) {
+          const rect = vertical
+            ? [
+                { x: minX - 4, y: cursor },
+                { x: maxX + 4, y: cursor },
+                { x: maxX + 4, y: cut },
+                { x: minX - 4, y: cut },
+              ]
+            : [
+                { x: cursor, y: minY - 4 },
+                { x: cut, y: minY - 4 },
+                { x: cut, y: maxY + 4 },
+                { x: cursor, y: maxY + 4 },
+              ];
+          piece = clipToConvex(poly, rect);
+          acres = piece.length >= 3 ? Math.abs(ringArea(piece)) / SQ_M_PER_ACRE : 0;
+          const span = cut - cursor;
+          if (acres >= 0.4 && span <= Math.max(depth * 4.8, 96)) break;
+          if (cut >= end - 0.5) break;
+          cut = Math.min(end, cut + 14);
+        }
+        const span = cut - cursor;
+        if (
+          piece.length >= 3 &&
+          acres >= 0.4 &&
+          span / depth <= 4.8 &&
+          touchesStreet(piece)
+        ) {
+          const cleared = piece.map((p) => {
+            let q = p;
+            for (const cl of roads) {
+              const hit = nearestOnPolyline(q, cl);
+              if (!hit || hit.d >= halfRow + 1.6) continue;
+              const away = sub(q, hit.p);
+              const dir = len(away) < 0.2 ? perp(sub(cl[1] ?? q, cl[0] ?? q)) : norm(away);
+              const pushed = add(hit.p, scale(dir, halfRow + 2));
+              if (inParent(pushed)) q = pushed;
+            }
+            return q;
+          });
+          tryLot(cleared);
+        }
+        cursor = cut + 0.6;
+      }
     };
 
     // A ring around each bulb: narrow at the curb, wider at the back.
@@ -2493,6 +2458,9 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       const open: boolean[][] = Array.from({ length: rows }, () =>
         Array(cols).fill(false),
       );
+      const lotLocal = resLots.map((lot) => lot.ring.map((p) => toLocal(frame, p)));
+      const insideLot = (p: Vec) =>
+        lotLocal.some((poly) => poly.length >= 3 && pointInPolyLocal(p, poly));
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
           const p = {
@@ -2503,6 +2471,15 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           const mark = stamp.get(keyOf(p));
           if (mark === "lot" || mark === "hold" || mark === "road") continue;
           if (hitsRoad(p) || distToOtherRoads(p, null) <= halfRow + 2) continue;
+          const half = step / 2;
+          const corners = [
+            p,
+            { x: p.x - half, y: p.y - half },
+            { x: p.x + half, y: p.y - half },
+            { x: p.x - half, y: p.y + half },
+            { x: p.x + half, y: p.y + half },
+          ];
+          if (corners.some((q) => insideLot(q))) continue;
           open[r]![c] = true;
         }
       }
@@ -2535,29 +2512,28 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
             }
           }
           if (comp.length * step * step < 1100) continue;
-          const hole: boolean[][] = Array.from({ length: rows }, () =>
+          const reach = halfRow + Math.min(lotDepthM, 72) + 8;
+          const nearMask: boolean[][] = Array.from({ length: rows }, () =>
             Array(cols).fill(false),
           );
-          let nearRoad = Infinity;
+          const farMask: boolean[][] = Array.from({ length: rows }, () =>
+            Array(cols).fill(false),
+          );
           for (const cell of comp) {
-            hole[cell.r]![cell.c] = true;
             const p = {
               x: minX + (cell.c + 0.5) * step,
               y: maxY - (cell.r + 0.5) * step,
             };
-            nearRoad = Math.min(nearRoad, distToOtherRoads(p, null));
+            if (distToOtherRoads(p, null) <= reach) nearMask[cell.r]![cell.c] = true;
+            else farMask[cell.r]![cell.c] = true;
           }
-          const polys = maskToRings(hole, cols, rows, corner);
-          if (nearRoad <= halfRow + 40) {
-            for (const poly of polys) tryLot(poly);
-            continue;
-          }
+          for (const poly of maskToRings(nearMask, cols, rows, corner)) placeHole(poly);
           if (!reservationLL.length) continue;
-          for (const poly of polys) {
+          for (const poly of maskToRings(farMask, cols, rows, corner)) {
             const ll = pullRing(poly);
             if (!ll) continue;
             const acres = acresOfRing(ll);
-            if (acres < 0.2) continue;
+            if (acres < 0.35) continue;
             greenAcres += acres;
             const n = features.filter((f) => f.properties.kind === "green").length + 1;
             features.push(
@@ -2670,9 +2646,151 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       if (!changed) continue;
       const ll = next.map((p) => toLatLng(frame, p));
       const acres = acresOfRing(ll);
-      if (acres < 0.28 || acres > targetAcres * 3.2) continue;
+      if (acres < 0.4 || acres > targetAcres * 3.2) continue;
       lot.ring = ll;
       lot.acres = acres;
+    }
+  }
+
+  // A lot that a later snap pushed onto pavement, or that shrank under
+  // about 0.4 ac, is removed. The street stays.
+  const overlapsPavement = (ring: LatLng[]): boolean => {
+    const poly = ring.map((p) => toLocal(frame, p));
+    if (poly.length >= 2 && len(sub(poly[0]!, poly[poly.length - 1]!)) < 0.05) {
+      poly.pop();
+    }
+    if (poly.length < 3) return false;
+    const pts: Vec[] = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      const n = Math.max(1, Math.ceil(len(sub(b, a)) / 8));
+      for (let k = 0; k < n; k++) pts.push(lerp(a, b, k / n));
+    }
+    const xs = poly.map((p) => p.x);
+    const ys = poly.map((p) => p.y);
+    for (let x = Math.min(...xs); x <= Math.max(...xs); x += 8) {
+      for (let y = Math.min(...ys); y <= Math.max(...ys); y += 8) {
+        const p = { x, y };
+        if (pointInPolyLocal(p, poly)) pts.push(p);
+      }
+    }
+    for (const s of pts) {
+      if (distToOtherRoads(s, null) < halfRow - 0.6) return true;
+      for (const b of realBulbs) {
+        if (len(sub(s, b.center)) < b.radius - 1) return true;
+      }
+    }
+    return false;
+  };
+  for (let i = resLots.length - 1; i >= 0; i--) {
+    const lot = resLots[i]!;
+    if (lot.acres < 0.4 || overlapsPavement(lot.ring)) resLots.splice(i, 1);
+  }
+
+  // Leftover buildable ground on a ravine becomes open green. A corner
+  // that the first pass missed must not stay blank.
+  if (reservationLL.length) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const loop of boundaryLoops) {
+      for (const p of loop) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+    }
+    const span = Math.max(maxX - minX, maxY - minY, 1);
+    const step = Math.max(16, Math.min(28, span / 40));
+    const cols = Math.max(1, Math.ceil((maxX - minX) / step));
+    const rows = Math.max(1, Math.ceil((maxY - minY) / step));
+    const lotPolys = resLots.map((lot) => {
+      const poly = lot.ring.map((p) => toLocal(frame, p));
+      if (poly.length >= 2 && len(sub(poly[0]!, poly[poly.length - 1]!)) < 0.05) {
+        poly.pop();
+      }
+      return poly;
+    });
+    const greenPolys = features
+      .filter((f) => f.properties.kind === "green" && f.geometry.type === "Polygon")
+      .map((f) => {
+        if (f.geometry.type !== "Polygon") return [];
+        return f.geometry.coordinates[0]!.map((c) => toLocal(frame, { lng: c[0]!, lat: c[1]! }));
+      });
+    const open: boolean[][] = Array.from({ length: rows }, () => Array(cols).fill(false));
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const p = { x: minX + (c + 0.5) * step, y: maxY - (r + 0.5) * step };
+        if (!buildable(p) || !inParent(p)) continue;
+        if (hitsRoad(p) || distToOtherRoads(p, null) <= halfRow + 3) continue;
+        if (realBulbs.some((b) => len(sub(p, b.center)) < b.radius + 2)) continue;
+        const corners = [
+          p,
+          { x: p.x - step / 2, y: p.y - step / 2 },
+          { x: p.x + step / 2, y: p.y - step / 2 },
+          { x: p.x - step / 2, y: p.y + step / 2 },
+          { x: p.x + step / 2, y: p.y + step / 2 },
+        ];
+        if (corners.some((q) => lotPolys.some((poly) => poly.length >= 3 && pointInPolyLocal(q, poly)))) {
+          continue;
+        }
+        if (greenPolys.some((poly) => poly.length >= 3 && pointInPolyLocal(p, poly))) continue;
+        open[r]![c] = true;
+      }
+    }
+    const seen = new Set<string>();
+    const corner = (col: number, row: number, cx: number, cy: number) => ({
+      x: minX + (col + cx) * step,
+      y: maxY - (row + cy) * step,
+    });
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!open[r]![c] || seen.has(`${c},${r}`)) continue;
+        const comp: { c: number; r: number }[] = [];
+        const q = [{ c, r }];
+        seen.add(`${c},${r}`);
+        while (q.length) {
+          const cur = q.pop()!;
+          comp.push(cur);
+          for (const [dc, dr] of [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ] as const) {
+            const nc = cur.c + dc;
+            const nr = cur.r + dr;
+            if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+            if (!open[nr]![nc] || seen.has(`${nc},${nr}`)) continue;
+            seen.add(`${nc},${nr}`);
+            q.push({ c: nc, r: nr });
+          }
+        }
+        if (comp.length * step * step < 1400) continue;
+        const mask: boolean[][] = Array.from({ length: rows }, () => Array(cols).fill(false));
+        for (const cell of comp) mask[cell.r]![cell.c] = true;
+        for (const poly of maskToRings(mask, cols, rows, corner)) {
+          const ll = pullRing(poly);
+          if (!ll) continue;
+          const acres = acresOfRing(ll);
+          if (acres < 0.35) continue;
+          greenAcres += acres;
+          const n = features.filter((f) => f.properties.kind === "green").length + 1;
+          features.push(
+            polyFeature(ll, {
+              kind: "green",
+              id: `G${n}`,
+              label: `Open ground · ${acres.toFixed(2)} ac`,
+              acres: Number(acres.toFixed(4)),
+              honesty: "Assumption",
+              altId,
+            }),
+          );
+        }
+      }
     }
   }
 
