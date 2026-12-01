@@ -105,7 +105,7 @@ const EMPTY_STATS = {
   culDeSacCount: 0,
 } as const;
 
-/** IH / US / SH are highways. FM, county, and named local streets are not. */
+/** IH / US / SH / Hwy are highways. FM, county, and named local streets are not. */
 export function classifyRoadAccess(
   routeId: string,
 ): "highway" | "local" | "unknown" {
@@ -117,7 +117,7 @@ export function classifyRoadAccess(
     return "local";
   }
   if (
-    /\b(IH|INTERSTATE|U\.?S\.?|SH|HIGHWAY|STATE HWY|STATE HIGHWAY)\b/i.test(raw)
+    /\b(IH|INTERSTATE|U\.?S\.?|SH|HWY|HIGHWAY|STATE HWY|STATE HIGHWAY)\b/i.test(raw)
   ) {
     return "highway";
   }
@@ -912,8 +912,92 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   let frontage = edges[0]!;
   let entranceHonesty: SubdivideHonestyTag = "Assumption";
   let entranceNote = "Proposed entrance on the longest boundary edge.";
+  let localEntrance: Vec | null = null;
+
+  const distToOneRoad = (
+    p: Vec,
+    road: { pts: Vec[] },
+  ): number => {
+    let best = Infinity;
+    for (let i = 0; i < road.pts.length - 1; i++) {
+      best = Math.min(best, distPointSeg(p, road.pts[i]!, road.pts[i + 1]!));
+    }
+    return best;
+  };
 
   if (roadLines.length) {
+    // A named local street is often split into short boundary edges.
+    // Score the whole run beside that street, and do not use a highway
+    // when a local road also touches the tract.
+    const localRoads = roadLines.filter((r) => r.access !== "highway");
+    type FrontSample = { p: Vec; inward: Vec; tangent: Vec };
+    let bestRun: FrontSample[] | null = null;
+    let bestRoadName = "";
+    for (const road of localRoads) {
+      for (const loop of boundaryLoops) {
+        let run: FrontSample[] = [];
+        const flush = () => {
+          if (run.length >= 4 && (!bestRun || run.length > bestRun.length)) {
+            bestRun = run.slice();
+            bestRoadName = road.routeId;
+          }
+          run = [];
+        };
+        for (let i = 0; i < loop.length; i++) {
+          const a = loop[i]!;
+          const b = loop[(i + 1) % loop.length]!;
+          const span = len(sub(b, a));
+          if (span < 0.5) continue;
+          const tangent = norm(sub(b, a));
+          const n = Math.max(1, Math.ceil(span / 12));
+          for (let s = 0; s < n; s++) {
+            const p = lerp(a, b, s / n);
+            if (distToOneRoad(p, road) > 40) {
+              if (run.length) flush();
+              continue;
+            }
+            let inward = norm(sub(center, p));
+            const edgeDir = tangent;
+            if (Math.abs(dot(inward, edgeDir)) > 0.92) {
+              const nrm = perp(edgeDir);
+              inward = dot(nrm, sub(center, p)) >= 0 ? nrm : scale(nrm, -1);
+            }
+            if (!inParent(add(p, scale(inward, 8)))) inward = scale(inward, -1);
+            run.push({ p, inward, tangent });
+          }
+        }
+        if (run.length) flush();
+      }
+    }
+    const chosen = bestRun as FrontSample[] | null;
+    if (chosen && chosen.length >= 4) {
+      const run = chosen;
+      let pick = run[Math.floor(run.length / 2)]!;
+      let foundOpen = false;
+      for (let k = 0; k < run.length; k++) {
+        const i = (Math.floor(run.length / 2) + (k % 2 === 0 ? -1 : 1) * Math.ceil(k / 2) + run.length) % run.length;
+        const sample = run[i]!;
+        if (buildable(add(sample.p, scale(sample.inward, 24)))) {
+          pick = sample;
+          foundOpen = true;
+          break;
+        }
+      }
+      if (!foundOpen) pick = run[Math.floor(run.length / 2)]!;
+      frontage = {
+        a: add(pick.p, scale(pick.tangent, -24)),
+        b: add(pick.p, scale(pick.tangent, 24)),
+        length: 48,
+        mid: pick.p,
+        inward: pick.inward,
+      };
+      localEntrance = pick.p;
+      entranceHonesty = "Observed";
+      entranceNote = `Proposed entrance from ${bestRoadName}. Highway frontage was not used as access.`;
+    }
+  }
+
+  if (roadLines.length && !localEntrance) {
     let bestScore = -1;
     let bestEdge = edges[0]!;
     let bestClass: "highway" | "local" | "unknown" = "unknown";
@@ -979,7 +1063,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     entranceNote = "Entrance follows the commercial frontage segment you set.";
   }
 
-  let entrance = frontage.mid;
+  let entrance = localEntrance ?? frontage.mid;
   if (entrancePoint) {
     let best = edges[0]!;
     let bestD = Infinity;
@@ -2136,7 +2220,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   }
 
   // Do not force a bulb onto a street that already connects.
-  const realBulbs = bulbs.filter((b) => {
+  let realBulbs = bulbs.filter((b) => {
     const onRoad = roads.some((cl) => (nearestOnPolyline(b.center, cl)?.d ?? 99) < 8);
     return onRoad;
   });
@@ -2161,7 +2245,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       }
     }
     const seen = new Set<number>();
-    let best: Cell[] | null = null;
+    const minArea = reservationLL.length > 0 ? 8000 : 4200;
+    const comps: Cell[][] = [];
     for (let s = 0; s < cells.length; s++) {
       if (seen.has(s)) continue;
       const comp: Cell[] = [];
@@ -2183,10 +2268,76 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           q.push(nb);
         }
       }
-      if (comp.length * step * step < 4200) continue;
-      if (!best || comp.length > best.length) best = comp;
+      if (comp.length * step * step < minArea) continue;
+      comps.push(comp);
     }
-    if (!best) return false;
+    comps.sort((a, b) => b.length - a.length);
+    if (!comps.length) return false;
+    if (reservationLL.length > 0) {
+      // The steep patch does not cover both tracts. Walk a curve from the
+      // streets already drawn into each leftover buildable piece.
+      const bowOpen = (pts: Vec[]): Vec[] => {
+        if (pts.length < 4 || polylineLength(pts) < 70) return pts;
+        const side = perp(norm(sub(pts[pts.length - 1]!, pts[0]!)));
+        const mid = pts[Math.floor(pts.length / 2)]!;
+        let sign = 1;
+        let roomBest = -1;
+        for (const s of [1, -1] as const) {
+          let room = 0;
+          for (const d of [16, 32]) {
+            const p = add(mid, scale(side, s * d));
+            if (buildable(p) && inParent(p)) room += 1;
+          }
+          if (room > roomBest) {
+            roomBest = room;
+            sign = s;
+          }
+        }
+        return pts.map((pt, i) => {
+          const t = i / (pts.length - 1);
+          const p = add(pt, scale(side, sign * 18 * Math.sin(Math.PI * t)));
+          return buildable(p) && inParent(p) ? p : pt;
+        });
+      };
+      for (const piece of comps.slice(0, 4)) {
+        let cx = 0;
+        let cy = 0;
+        for (const c of piece) {
+          cx += c.x;
+          cy += c.y;
+        }
+        const centroid = { x: cx / piece.length, y: cy / piece.length };
+        let np: Vec | null = null;
+        let nd = Infinity;
+        for (const cl of roads) {
+          const hit = nearestOnPolyline(centroid, cl);
+          if (hit && hit.d < nd) {
+            nd = hit.d;
+            np = hit.p;
+          }
+        }
+        if (!np || nd < 36 || nd > 460) continue;
+        const walked = walkOpen(
+          np,
+          norm(sub(centroid, np)),
+          Math.min(460, nd + 90),
+        );
+        if (polylineLength(walked) < 55) continue;
+        const bowed = bowOpen(walked);
+        const tip = bowed[bowed.length - 1]!;
+        const start = bowed[0]!;
+        if (
+          distToOtherRoads(start, null) > 18 &&
+          distToOtherRoads(tip, null) > 18
+        ) {
+          continue;
+        }
+        pushRoad(bowed);
+        return true;
+      }
+      return false;
+    }
+    const best = comps[0]!;
     let minPu = Infinity;
     let maxPu = -Infinity;
     let minPv = Infinity;
@@ -2237,11 +2388,30 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     if (conn) pushRoad(conn);
     return true;
   };
-  for (let pocketN = 0; pocketN < 4; pocketN++) {
-    // Extra pocket streets on a ravine are what pushed the network past
-    // 10,000 ft. The edge streets already serve that land.
-    if (reservationLL.length > 0) break;
+  const roadsBeforePockets = roads.length;
+  let addedPocketM = 0;
+  const pocketCap = reservationLL.length > 0 ? 5 : 4;
+  for (let pocketN = 0; pocketN < pocketCap; pocketN++) {
+    const beforeLen = roads.reduce((sum, cl) => sum + polylineLength(cl), 0);
     if (!servePocket()) break;
+    addedPocketM +=
+      roads.reduce((sum, cl) => sum + polylineLength(cl), 0) - beforeLen;
+    if (reservationLL.length > 0 && addedPocketM > 2000) break;
+  }
+  if (reservationLL.length > 0 && roads.length > roadsBeforePockets) {
+    for (let i = roadsBeforePockets; i < roads.length; i++) {
+      const cl = roads[i]!;
+      if (bulbs.length >= 6) break;
+      for (const end of [0, 1] as const) {
+        if (cl.length < 2 || endpointJoined(cl[end]!, cl)) continue;
+        if (bulbs.length >= 6) break;
+        capFreeEnd(cl, end);
+      }
+    }
+    realBulbs = bulbs.filter((b) => {
+      const onRoad = roads.some((cl) => (nearestOnPolyline(b.center, cl)?.d ?? 99) < 8);
+      return onRoad;
+    });
   }
 
   const stamp = new Map<string, "road" | "lot" | "hold">();
@@ -2515,7 +2685,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     ),
   );
 
-  const resLots: { ring: LatLng[]; acres: number }[] = [];
+  const resLots: { ring: LatLng[]; acres: number; fromFill?: boolean }[] = [];
 
   const sampleInside = (corners: Vec[]): Vec[] => {
     const xs = corners.map((p) => p.x);
@@ -3096,6 +3266,99 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     };
     placeRibbons();
 
+    // Ribbons use one depth. On a real tract the buildable ground beside a
+    // street is often deeper on one end than the other, so follow that edge
+    // and cut it into lots that still front the street.
+    if (reservationLL.length > 0) {
+      const taken = (p: Vec) => {
+        if (!inParent(p) || !buildable(p) || hitsRoad(p)) return true;
+        const ll = toLatLng(frame, p);
+        return resLots.some((lot) => pointInPolygon(ll, lot.ring));
+      };
+      for (const cl of roads) {
+        const total = polylineLength(cl);
+        if (total < 36) continue;
+        for (const side of [1, -1] as const) {
+          const stations: { p: Vec; n: Vec; depth: number }[] = [];
+          for (let s = 8; s < total - 8; s += 8) {
+            const at = pointAlong(cl, s);
+            if (!at) continue;
+            const nrm = norm(scale(perp(at.along), side));
+            const mouth = add(at.p, scale(nrm, halfRow + 3));
+            if (
+              taken(mouth) ||
+              realBulbs.some((b) => len(sub(mouth, b.center)) < b.radius + 6)
+            ) {
+              stations.push({ p: at.p, n: nrm, depth: 0 });
+              continue;
+            }
+            let depth = 4;
+            while (depth < 74) {
+              const p = add(at.p, scale(nrm, halfRow + 3 + depth));
+              if (taken(p) || distToOtherRoads(p, cl) < halfRow + 3) break;
+              depth += 4;
+            }
+            stations.push({ p: at.p, n: nrm, depth });
+          }
+          let run: { p: Vec; n: Vec; depth: number }[] = [];
+          const flush = () => {
+            const chunk = Math.max(3, Math.round(frontageM / 8));
+            for (let i = 0; i + 2 < run.length; i += chunk) {
+              const part = run.slice(i, Math.min(run.length, i + chunk + 1));
+              if (part.length < 3) continue;
+              if (part.some((st) => st.depth < 20)) continue;
+              for (let shrink = 0; shrink <= 20; shrink += 4) {
+                const poly: Vec[] = [];
+                for (const st of part) {
+                  poly.push(add(st.p, scale(st.n, halfRow + 3)));
+                }
+                for (let k = part.length - 1; k >= 0; k--) {
+                  const st = part[k]!;
+                  const d = Math.max(16, st.depth - 3 - shrink);
+                  poly.push(add(st.p, scale(st.n, halfRow + 3 + d)));
+                }
+                const xs = poly.map((p) => p.x);
+                const ys = poly.map((p) => p.y);
+                let bites = false;
+                for (let x = Math.min(...xs); x <= Math.max(...xs) && !bites; x += 3) {
+                  for (let y = Math.min(...ys); y <= Math.max(...ys); y += 3) {
+                    const p = { x, y };
+                    if (!pointInPolyLocal(p, poly)) continue;
+                    let edge = Infinity;
+                    for (let i = 0; i < poly.length; i++) {
+                      edge = Math.min(
+                        edge,
+                        distPointSeg(p, poly[i]!, poly[(i + 1) % poly.length]!),
+                      );
+                    }
+                    if (edge < 4) continue;
+                    const ll = toLatLng(frame, p);
+                    if (resLots.some((lot) => pointInPolygon(ll, lot.ring))) {
+                      bites = true;
+                      break;
+                    }
+                  }
+                }
+                if (bites) continue;
+                const before = resLots.length;
+                tryLot(poly);
+                if (resLots.length > before) {
+                  resLots[resLots.length - 1]!.fromFill = true;
+                  break;
+                }
+              }
+            }
+            run = [];
+          };
+          for (const st of stations) {
+            if (st.depth >= 20) run.push(st);
+            else flush();
+          }
+          flush();
+        }
+      }
+    }
+
     // A bend that leaves buildable ground becomes a lot when that ground
     // touches a street, and open green when it does not. Never a blank hole.
     {
@@ -3343,9 +3606,40 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     }
     return false;
   };
+  const overlapsEarlierLot = (ring: LatLng[], self: number): boolean => {
+    const poly = ring.map((p) => toLocal(frame, p));
+    if (poly.length < 3) return false;
+    const xs = poly.map((p) => p.x);
+    const ys = poly.map((p) => p.y);
+    for (let x = Math.min(...xs); x <= Math.max(...xs); x += 4) {
+      for (let y = Math.min(...ys); y <= Math.max(...ys); y += 4) {
+        const p = { x, y };
+        if (!pointInPolyLocal(p, poly)) continue;
+        let edge = Infinity;
+        for (let k = 0; k < poly.length; k++) {
+          edge = Math.min(
+            edge,
+            distPointSeg(p, poly[k]!, poly[(k + 1) % poly.length]!),
+          );
+        }
+        if (edge < 4) continue;
+        const ll = toLatLng(frame, p);
+        for (let j = 0; j < self; j++) {
+          if (pointInPolygon(ll, resLots[j]!.ring)) return true;
+        }
+      }
+    }
+    return false;
+  };
   for (let i = resLots.length - 1; i >= 0; i--) {
     const lot = resLots[i]!;
-    if (lot.acres < 0.4 || overlapsPavement(lot.ring)) resLots.splice(i, 1);
+    if (
+      lot.acres < 0.4 ||
+      overlapsPavement(lot.ring) ||
+      (lot.fromFill === true && overlapsEarlierLot(lot.ring, i))
+    ) {
+      resLots.splice(i, 1);
+    }
   }
 
   // Leftover buildable ground on a ravine becomes open green. A corner
@@ -3494,14 +3788,38 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       const acres = Math.abs(ringArea(grown)) / SQ_M_PER_ACRE;
       if (acres < 0.4 || acres > targetAcres * 2.6) continue;
       const samples = sampleInside(grown);
-      const clean = samples.every((s) => {
-        if (!inParent(s) || !buildable(s) || hitsRoad(s)) return false;
-        return resLots.every((other, j) => {
-          if (j === i) return true;
-          const ol = other.ring.map((pt) => toLocal(frame, pt));
-          return ol.length < 3 || !pointInPolyLocal(s, ol);
+      let bitesNeighbor = false;
+      const gxs = grown.map((p) => p.x);
+      const gys = grown.map((p) => p.y);
+      for (let x = Math.min(...gxs); x <= Math.max(...gxs) && !bitesNeighbor; x += 4) {
+        for (let y = Math.min(...gys); y <= Math.max(...gys); y += 4) {
+          const p = { x, y };
+          if (!pointInPolyLocal(p, grown)) continue;
+          let edge = Infinity;
+          for (let k = 0; k < grown.length; k++) {
+            edge = Math.min(
+              edge,
+              distPointSeg(p, grown[k]!, grown[(k + 1) % grown.length]!),
+            );
+          }
+          if (edge < 4) continue;
+          const ll = toLatLng(frame, p);
+          if (resLots.some((other, j) => j !== i && pointInPolygon(ll, other.ring))) {
+            bitesNeighbor = true;
+            break;
+          }
+        }
+      }
+      const clean =
+        !bitesNeighbor &&
+        samples.every((s) => {
+          if (!inParent(s) || !buildable(s) || hitsRoad(s)) return false;
+          return resLots.every((other, j) => {
+            if (j === i) return true;
+            const ol = other.ring.map((pt) => toLocal(frame, pt));
+            return ol.length < 3 || !pointInPolyLocal(s, ol);
+          });
         });
-      });
       let fronts = false;
       for (const p of grown) {
         if (distToOtherRoads(p, null) <= halfRow + 16) fronts = true;
