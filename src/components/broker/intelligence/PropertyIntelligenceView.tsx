@@ -1942,6 +1942,12 @@ export function PropertyIntelligenceView({
           onSubdivideSectionChange={setSubdivideSection}
           subdivideMapAction={subdivideMapAction}
           onSubdivideMapActionChange={setSubdivideMapAction}
+          onSubdivideRevealSheet={() => {
+            setSubdivideSection("results");
+            setSheetSnap((snap) =>
+              snap === "collapsed" || snap === "peek" ? "expanded" : snap,
+            );
+          }}
           className="absolute inset-0 h-full w-full min-h-0"
         />
 

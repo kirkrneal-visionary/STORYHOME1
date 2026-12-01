@@ -1,5 +1,5 @@
 /**
- * Subdivide Stage 4+ — layout_v1 concept geometry + overlay chrome.
+ * Subdivide Stage 4+ — layout_v2 streets, cul-de-sacs, and overlay chrome.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -15,7 +15,7 @@ import { DEFAULT_SUBDIVIDE_LOT_GOALS } from "../src/lib/shi/subdivide-desk.ts";
 import { SUBDIVIDE_CONCEPT_LABEL } from "../src/lib/shi/subdivide-honesty.ts";
 import { pointInPolygon } from "../src/lib/geo.ts";
 
-assert.equal(SUBDIVIDE_CONCEPT_ENGINE, "layout_v1");
+assert.equal(SUBDIVIDE_CONCEPT_ENGINE, "layout_v2");
 assert.match(SUBDIVIDE_CONCEPT_LABEL, /Development concept/);
 assert.equal(DEFAULT_SUBDIVIDE_COMMERCIAL.mode, "percent");
 assert.equal(DEFAULT_SUBDIVIDE_PRIORITIES.moreLots, false);
@@ -90,9 +90,18 @@ assert.ok(
   ),
 );
 assert.ok(
-  bundle.alternatives.some((a) =>
-    a.features.some((f) => f.properties.kind === "drainage_reservation"),
+  bundle.alternatives.every((a) =>
+    a.explanation.some((line) =>
+      line.toLowerCase().includes("basic layout without terrain analysis"),
+    ),
   ),
+  "no elevation grid → basic layout",
+);
+assert.ok(
+  bundle.alternatives.every(
+    (a) => !a.features.some((f) => f.properties.kind === "drainage_reservation"),
+  ),
+  "do not invent drainage without an elevation grid",
 );
 assert.ok(
   bundle.alternatives.some((a) =>
@@ -218,7 +227,7 @@ const conceptLib = readFileSync(
   join(root, "src/lib/shi/subdivide-concept.ts"),
   "utf8",
 );
-assert.match(conceptLib, /layout_v1/);
+assert.match(conceptLib, /layout_v2/);
 assert.match(conceptLib, /Preliminary drainage reservation|drainage/);
 assert.match(conceptLib, /Mapped frontage|legal access/);
 
@@ -226,10 +235,16 @@ const layoutLib = readFileSync(
   join(root, "src/lib/shi/subdivide-layout.ts"),
   "utf8",
 );
-assert.match(layoutLib, /layout_v1/);
-assert.match(layoutLib, /allCornersInside/);
-assert.match(layoutLib, /buildSiteRoadGrid/);
-assert.match(layoutLib, /Open space/);
+assert.match(layoutLib, /layout_v2|subdivide-streets/);
+const streetsLib = readFileSync(
+  join(root, "src/lib/shi/subdivide-streets.ts"),
+  "utf8",
+);
+assert.match(streetsLib, /layout_v2/);
+assert.match(streetsLib, /Cul-de-sac/);
+assert.match(streetsLib, /Potential drainage area/);
+assert.match(streetsLib, /basic layout without terrain analysis/);
+assert.doesNotMatch(streetsLib, /buildSiteRoadGrid/);
 
 // Irregular two-parcel (~59.71 ac workflow): sparse spine must not leave most of the site empty.
 const irregA = {
@@ -281,15 +296,23 @@ assert.ok(!("error" in irreg));
 if (!("error" in irreg)) {
   const bal = irreg.alternatives[0]!;
   assert.ok(
-    bal.summary.residentialLotCount >= 20,
-    `expected dense lot yield on irregular parent, got ${bal.summary.residentialLotCount}`,
+    bal.summary.residentialLotCount >= 16,
+    `expected lots along streets on the 59.71 ac field, got ${bal.summary.residentialLotCount}`,
   );
   assert.ok(
-    bal.summary.unallocatedAcres < 12,
-    `expected leftover filled, unallocated=${bal.summary.unallocatedAcres}`,
+    bal.summary.roadLengthFt > 2500,
+    `expected a connected street network, got ${bal.summary.roadLengthFt}`,
   );
-  assert.ok(bal.summary.greenAcres > 2, "green reserves visible");
-  assert.ok(bal.summary.roadLengthFt > 4000, "site-wide road grid");
+  assert.ok(
+    bal.features.filter((f) => f.properties.label === "Cul-de-sac").length <= 1,
+    "a simple field stays mostly through streets",
+  );
+  assert.ok(
+    bal.features
+      .filter((f) => f.properties.kind === "residential_lot")
+      .every((f) => /^R\d+ · \d+\.\d{2} ac$/.test(f.properties.label)),
+    "lot labels use final acres",
+  );
   const yieldAlt = irreg.alternatives[1]!;
   const greenAlt = irreg.alternatives[2]!;
   assert.ok(
@@ -328,6 +351,198 @@ if (!("error" in irreg)) {
       );
     }
   }
+}
+
+assert.match(desk, /data-subdivide-lot-detail/);
+assert.match(desk, /data-subdivide-set-entrance/);
+assert.match(desk, /Potential drainage area/);
+assert.match(map, /onSubdivideRevealSheet|SUBDIVIDE_CONCEPT_FILL_ID/);
+
+// Cul-de-sacs where a ravine stops the streets. Relief does not move geometry.
+const west = -94.9425;
+const east = -94.9367;
+const south = 30.6955;
+const north = 30.7003;
+const gridW = 28;
+const gridH = 28;
+const elevationsM: number[] = [];
+for (let r = 0; r < gridH; r++) {
+  for (let c = 0; c < gridW; c++) {
+    const lng = west + ((c + 0.5) * (east - west)) / gridW;
+    const lat = north - ((r + 0.5) * (north - south)) / gridH;
+    const dx = (lng - -94.9396) / (east - west);
+    const valley = Math.exp(-(dx * dx) / (2 * 0.018 * 0.018));
+    elevationsM.push(120 - valley * 12 - ((north - lat) / (north - south)) * 1.5);
+  }
+}
+const ravineTerrain = {
+  source: "usgs-3dep" as const,
+  honesty: "Calculated" as const,
+  meanSlopePct: 14,
+  maxSlopePct: 28,
+  reliefFt: 60,
+  minFt: 330,
+  maxFt: 390,
+  meanFt: 360,
+  aspectSummary: "south",
+  visualExaggerationUsed: false as const,
+  grid: {
+    elevationsM,
+    width: gridW,
+    height: gridH,
+    west,
+    south,
+    east,
+    north,
+  },
+};
+const ravine = generateSubdivideConcepts({
+  parcels: [irregA, irregB],
+  parentAcres: 59.71,
+  parentHonesty: "Calculated",
+  lotGoals: DEFAULT_SUBDIVIDE_LOT_GOALS,
+  goal: "residential",
+  commercial: DEFAULT_SUBDIVIDE_COMMERCIAL,
+  priorities: DEFAULT_SUBDIVIDE_PRIORITIES,
+  site: { terrain: ravineTerrain, roads: null, hydro: null },
+});
+assert.ok(!("error" in ravine));
+if (!("error" in ravine)) {
+  const drawn = ravine.alternatives[0]!;
+  assert.ok(
+    drawn.features.some((f) => f.properties.label === "Cul-de-sac"),
+    "ravine ends a street in a cul-de-sac",
+  );
+  assert.ok(
+    drawn.features.some((f) =>
+      f.properties.label.startsWith("Potential drainage area"),
+    ),
+  );
+  assert.ok(
+    drawn.explanation.some((l) => /Elevation grid read before roads/.test(l)),
+  );
+  assert.ok(
+    !drawn.explanation.some((l) =>
+      l.toLowerCase().includes("basic layout without terrain analysis"),
+    ),
+  );
+  const roadSig = (alt: typeof drawn) =>
+    alt.features
+      .filter((f) => f.properties.kind === "road")
+      .map((f) => JSON.stringify(f.geometry))
+      .join(";");
+  const plain = generateSubdivideConcepts({
+    parcels: [irregA, irregB],
+    parentAcres: 59.71,
+    parentHonesty: "Calculated",
+    lotGoals: DEFAULT_SUBDIVIDE_LOT_GOALS,
+    goal: "residential",
+    commercial: DEFAULT_SUBDIVIDE_COMMERCIAL,
+    priorities: DEFAULT_SUBDIVIDE_PRIORITIES,
+  });
+  assert.ok(!("error" in plain));
+  if (!("error" in plain)) {
+    assert.notEqual(
+      roadSig(drawn),
+      roadSig(plain.alternatives[0]!),
+      "terrain grid changes the streets",
+    );
+  }
+  const reliefOnly = generateSubdivideConcepts({
+    parcels: [irregA, irregB],
+    parentAcres: 59.71,
+    parentHonesty: "Calculated",
+    lotGoals: DEFAULT_SUBDIVIDE_LOT_GOALS,
+    goal: "residential",
+    commercial: DEFAULT_SUBDIVIDE_COMMERCIAL,
+    priorities: DEFAULT_SUBDIVIDE_PRIORITIES,
+    site: {
+      terrain: { ...ravineTerrain, reliefFt: 400, maxFt: 900, meanFt: 700 },
+      roads: null,
+      hydro: null,
+    },
+  });
+  assert.ok(!("error" in reliefOnly));
+  if (!("error" in reliefOnly)) {
+    assert.equal(roadSig(reliefOnly.alternatives[0]!), roadSig(drawn));
+  }
+}
+
+const highwaySite = generateSubdivideConcepts({
+  parcels: [irregA, irregB],
+  parentAcres: 59.71,
+  parentHonesty: "Calculated",
+  lotGoals: DEFAULT_SUBDIVIDE_LOT_GOALS,
+  goal: "residential",
+  commercial: DEFAULT_SUBDIVIDE_COMMERCIAL,
+  priorities: DEFAULT_SUBDIVIDE_PRIORITIES,
+  site: {
+    terrain: null,
+    roads: {
+      roads: [
+        { routeId: "US-59", approxFrontageFt: 1800, aadt: 20000 },
+        { routeId: "FM-350", approxFrontageFt: 900, aadt: 500 },
+      ],
+      totalApproxFrontageFt: 2700,
+      honesty: "Observed",
+      note: "Observed mapped frontage — not legal access.",
+      segments: [
+        {
+          routeId: "US-59",
+          accessClass: "highway",
+          path: [
+            { lng: -94.9425, lat: 30.7003 },
+            { lng: -94.9367, lat: 30.7003 },
+          ],
+        },
+        {
+          routeId: "FM-350",
+          accessClass: "local",
+          path: [
+            { lng: -94.9425, lat: 30.6955 },
+            { lng: -94.9367, lat: 30.6955 },
+          ],
+        },
+      ],
+    },
+    hydro: null,
+  },
+});
+assert.ok(!("error" in highwaySite));
+if (!("error" in highwaySite)) {
+  const ent = highwaySite.alternatives[0]!.features.find(
+    (f) => f.properties.id === "entrance-proposed",
+  );
+  assert.equal(ent?.geometry.type, "Point");
+  if (ent?.geometry.type === "Point") {
+    assert.ok(
+      ent.geometry.coordinates[1]! < 30.697,
+      "entrance stays on the local road, not the highway",
+    );
+  }
+}
+const moved = generateSubdivideConcepts({
+  parcels: [irregA, irregB],
+  parentAcres: 59.71,
+  parentHonesty: "Calculated",
+  lotGoals: DEFAULT_SUBDIVIDE_LOT_GOALS,
+  goal: "residential",
+  commercial: DEFAULT_SUBDIVIDE_COMMERCIAL,
+  priorities: DEFAULT_SUBDIVIDE_PRIORITIES,
+  entrance: { lng: -94.9367, lat: 30.6975 },
+});
+assert.ok(!("error" in moved) && !("error" in irreg));
+if (!("error" in moved) && !("error" in irreg)) {
+  const roadsOf = (alt: (typeof moved.alternatives)[number]) =>
+    alt.features
+      .filter((f) => f.geometry.type === "LineString" && f.properties.kind === "road")
+      .map((f) => JSON.stringify(f.geometry))
+      .join(";");
+  assert.notEqual(
+    roadsOf(moved.alternatives[0]!),
+    roadsOf(irreg.alternatives[0]!),
+    "moving the entrance rebuilds streets",
+  );
 }
 
 const tsconfig = readFileSync(join(root, "tsconfig.json"), "utf8");

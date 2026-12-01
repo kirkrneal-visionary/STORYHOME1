@@ -63,8 +63,10 @@ import {
   type SubdivideConceptPresentation,
   type SubdivideConceptSiteInputs,
   type SubdivideDevGoal,
+  type SubdivideAdjoiningRoad,
   type SubdividePriorities,
 } from "@/lib/shi/subdivide-concept";
+import { classifyRoadAccess } from "@/lib/shi/subdivide-layout";
 import type { SubdivideHonestyTag } from "@/lib/shi/subdivide-honesty";
 import {
   EAST_TEXAS_CENTER,
@@ -374,6 +376,8 @@ type ShiResearchMapProps = {
   onSubdivideSectionChange?: (section: SubdivideSheetSection) => void;
   subdivideMapAction?: SubdivideMapAction;
   onSubdivideMapActionChange?: (action: SubdivideMapAction) => void;
+  /** Open the sheet on the lot the user tapped. */
+  onSubdivideRevealSheet?: () => void;
 };
 
 function circleRing(center: LatLng, radiusMiles: number, steps = 64): number[][] {
@@ -434,6 +438,69 @@ function framesToFc(
 /**
  * SHI research map — multi Market Frames, parcels, owner tracts.
  */
+function adjoiningRoadsNearParcels(
+  parcels: SubdivideSelectedParcel[],
+  segments: TrafficCorridorSegment[],
+): SubdivideAdjoiningRoad[] {
+  let west = Infinity;
+  let east = -Infinity;
+  let south = Infinity;
+  let north = -Infinity;
+  for (const parcel of parcels) {
+    const polys =
+      parcel.geometry.type === "Polygon"
+        ? [parcel.geometry.coordinates]
+        : parcel.geometry.coordinates;
+    for (const poly of polys) {
+      for (const ring of poly) {
+        for (const c of ring) {
+          const lng = c[0];
+          const lat = c[1];
+          if (lng == null || lat == null) continue;
+          if (lng < west) west = lng;
+          if (lng > east) east = lng;
+          if (lat < south) south = lat;
+          if (lat > north) north = lat;
+        }
+      }
+    }
+  }
+  if (!Number.isFinite(west)) return [];
+  const pad = 0.0012;
+  west -= pad;
+  east += pad;
+  south -= pad;
+  north += pad;
+  const out: SubdivideAdjoiningRoad[] = [];
+  for (const segment of segments) {
+    const lines =
+      segment.geometry.type === "LineString"
+        ? [segment.geometry.coordinates]
+        : segment.geometry.coordinates;
+    for (const line of lines) {
+      let near = false;
+      const path: { lng: number; lat: number }[] = [];
+      for (const c of line) {
+        const lng = c[0];
+        const lat = c[1];
+        if (lng == null || lat == null) continue;
+        path.push({ lng, lat });
+        if (lng >= west && lng <= east && lat >= south && lat <= north) {
+          near = true;
+        }
+      }
+      if (!near || path.length < 2) continue;
+      out.push({
+        routeId: segment.routeId,
+        accessClass: classifyRoadAccess(segment.routeId),
+        path,
+      });
+      if (out.length >= 24) return out;
+    }
+  }
+  return out;
+}
+
 export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
   function ShiResearchMap(
     {
@@ -463,6 +530,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       onSubdivideSectionChange,
       subdivideMapAction = null,
       onSubdivideMapActionChange,
+      onSubdivideRevealSheet,
     },
     ref,
   ) {
@@ -564,6 +632,14 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
     onSubdivideSectionChangeRef.current = onSubdivideSectionChange;
     const onSubdivideMapActionChangeRef = useRef(onSubdivideMapActionChange);
     onSubdivideMapActionChangeRef.current = onSubdivideMapActionChange;
+    const onSubdivideRevealSheetRef = useRef(onSubdivideRevealSheet);
+    onSubdivideRevealSheetRef.current = onSubdivideRevealSheet;
+    const subdivideMapActionRef = useRef(subdivideMapAction);
+    subdivideMapActionRef.current = subdivideMapAction;
+    const [subdivideEntrance, setSubdivideEntrance] = useState<{
+      lng: number;
+      lat: number;
+    } | null>(null);
     const [subdivideActiveAltId, setSubdivideActiveAltId] = useState<
       string | null
     >(null);
@@ -1356,7 +1432,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
             "line-width": [
               "case",
               ["==", ["get", "kind"], "parent"],
-              3.25,
+              1.6,
               ["==", ["get", "kind"], "entrance"],
               3.5,
               ["==", ["get", "kind"], "road"],
@@ -1368,7 +1444,12 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
               ],
               1.35,
             ],
-            "line-opacity": 0.98,
+            "line-opacity": [
+              "case",
+              ["==", ["get", "kind"], "parent"],
+              0.45,
+              0.98,
+            ],
           },
         });
         map.addLayer({
@@ -1470,6 +1551,21 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
           if (typeof id === "string") onActiveRef.current(id);
         });
 
+        map.on("click", SUBDIVIDE_CONCEPT_FILL_ID, (e) => {
+          if (toolRef.current !== "subdivide") return;
+          if (subdivideFrontagePickRef.current) return;
+          if (subdivideMapActionRef.current === "entrance") return;
+          const lot = (e.features ?? []).find((hit) => {
+            const kind = hit.properties?.kind;
+            return kind === "residential_lot" || kind === "commercial_lot";
+          });
+          const lotId = lot?.properties?.id;
+          if (typeof lotId !== "string" || !lotId) return;
+          setSubdivideHighlightId(lotId);
+          onSubdivideSectionChangeRef.current?.("results");
+          onSubdivideRevealSheetRef.current?.();
+        });
+
         map.on("click", "parcels-fill", (e) => {
           const f = e.features?.[0];
           const propId = f?.properties?.prop_id;
@@ -1487,6 +1583,25 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                 lng: e.lngLat.lng,
                 lat: e.lngLat.lat,
               });
+              return;
+            }
+            if (subdivideMapActionRef.current === "entrance") {
+              setSubdivideEntrance({ lng: e.lngLat.lng, lat: e.lngLat.lat });
+              return;
+            }
+            const conceptHit = map
+              .queryRenderedFeatures(e.point, {
+                layers: [SUBDIVIDE_CONCEPT_FILL_ID],
+              })
+              .find((hit) => {
+                const kind = hit.properties?.kind;
+                return kind === "residential_lot" || kind === "commercial_lot";
+              });
+            const lotId = conceptHit?.properties?.id;
+            if (typeof lotId === "string" && lotId) {
+              setSubdivideHighlightId(lotId);
+              onSubdivideSectionChangeRef.current?.("results");
+              onSubdivideRevealSheetRef.current?.();
               return;
             }
             subdivideToggleRef.current({
@@ -2078,6 +2193,10 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         const pt: LatLng = { lat: e.lngLat.lat, lng: e.lngLat.lng };
         if (tool === "subdivide" && subdivideFrontagePickRef.current) {
           subdivideFrontageClickRef.current({ lng: pt.lng, lat: pt.lat });
+          return;
+        }
+        if (tool === "subdivide" && subdivideMapActionRef.current === "entrance") {
+          setSubdivideEntrance(pt);
           return;
         }
         if (tool === "measure") {
@@ -2736,6 +2855,14 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         },
         priorities: subdividePriorities,
         parentAcres: subdivideTopology?.combinedCalculatedAcres ?? null,
+        entrance: subdivideEntrance,
+        adjoining: adjoiningRoadsNearParcels(subdivideParcels, accessSegments)
+          .map((r) => `${r.accessClass}:${r.routeId}:${r.path.length}`)
+          .sort()
+          .join("|"),
+        terrainGrid: subdivideSiteContext?.terrainGrid
+          ? `${subdivideSiteContext.terrainGrid.width}x${subdivideSiteContext.terrainGrid.height}:${subdivideSiteContext.terrainGrid.elevationsM[0] ?? ""}`
+          : null,
       });
     }
 
@@ -2755,6 +2882,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       setSubdivideHighlightId(null);
       setSubdivideFrontagePick(false);
       setSubdivideFrontageDraft(null);
+      setSubdivideEntrance(null);
       onSubdivideMapActionChangeRef.current?.(null);
       clearSubdivideConceptOverlay();
     }
@@ -2797,23 +2925,37 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
               meanFt: ctx.terrainMeanFt ?? ctx.terrainReliefFt / 2,
               aspectSummary: ctx.terrainAspect,
               visualExaggerationUsed: false,
+              grid:
+                ctx.terrainGrid &&
+                ctx.terrainGrid.elevationsM.length ===
+                  ctx.terrainGrid.width * ctx.terrainGrid.height
+                  ? ctx.terrainGrid
+                  : null,
             }
           : null;
+      const adjoining = adjoiningRoadsNearParcels(
+        subdivideParcels,
+        accessSegments,
+      );
+      const namedRoutes = (ctx?.mappedRoadRoutes ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
       const roads: SubdivideConceptSiteInputs["roads"] =
-        ctx?.mappedRoadFrontageFt != null
+        ctx?.mappedRoadFrontageFt != null || adjoining.length > 0
           ? {
-              roads: (ctx.mappedRoadRoutes ?? "")
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean)
-                .map((routeId) => ({
-                  routeId,
-                  approxFrontageFt: ctx.mappedRoadFrontageFt ?? 0,
-                  aadt: null,
-                })),
-              totalApproxFrontageFt: ctx.mappedRoadFrontageFt,
+              roads: (namedRoutes.length
+                ? namedRoutes
+                : [...new Set(adjoining.map((r) => r.routeId))]
+              ).map((routeId) => ({
+                routeId,
+                approxFrontageFt: ctx?.mappedRoadFrontageFt ?? 0,
+                aadt: null,
+              })),
+              totalApproxFrontageFt: ctx?.mappedRoadFrontageFt ?? 0,
               honesty: "Observed",
               note: "Observed mapped TxDOT/corridor frontage — not legal access or driveway permit.",
+              segments: adjoining,
             }
           : null;
       const asTag = (t: string | null | undefined): SubdivideHonestyTag | null => {
@@ -2898,6 +3040,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         commercial: subdivideCommercial,
         priorities: subdividePriorities,
         site: buildSubdivideSiteInputs(),
+        entrance: subdivideEntrance,
       });
       if ("error" in result) {
         setSubdivideConceptError(result.error);
@@ -3220,6 +3363,7 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
         mappedRoadFrontageFt: null as number | null,
         mappedRoadRoutes: null as string | null,
         mappedRoadHonesty: null as string | null,
+        terrainGrid: null,
         loading: true,
       };
       setSubdivideSiteContext(emptyCtx);
@@ -3303,9 +3447,15 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
                 .map((r) => r.routeId)
                 .join(", ")
             : null,
-          mappedRoadHonesty: intel ? "Observed" : null,
-          loading: false,
-        });
+        mappedRoadHonesty: intel ? "Observed" : null,
+        terrainGrid:
+          terrain?.grid &&
+          terrain.grid.elevationsM.length ===
+            terrain.grid.width * terrain.grid.height
+            ? terrain.grid
+            : null,
+        loading: false,
+      });
       });
       return () => {
         cancelled = true;
@@ -3474,6 +3624,8 @@ export const ShiResearchMap = forwardRef<ShiMapHandle, ShiResearchMapProps>(
       subdivideSiteContext,
       subdivideSection,
       subdivideMapAction,
+      subdivideEntrance,
+      accessSegments,
     ]);
 
     function removeActiveFrame() {
