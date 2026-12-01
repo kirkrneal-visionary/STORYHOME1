@@ -2911,6 +2911,63 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         if (bad || !touchesStreet(pie)) continue;
         acceptLot(pie);
       }
+      const angDiff = (a: number, b: number) => {
+        let d = a - b;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        return Math.abs(d);
+      };
+      const sectorTaken = (ang: number) =>
+        resLots.some((lot) => {
+          const c = centroid(lot.ring.map((p) => toLocal(frame, p)));
+          const d = len(sub(c, bulb.center));
+          if (d < bulb.radius * 0.35 || d > bulb.radius + 46) return false;
+          const a = Math.atan2(c.y - bulb.center.y, c.x - bulb.center.x);
+          return angDiff(a, ang) < 0.4;
+        });
+      for (let k = 0; k < 12; k++) {
+        if (resLots.length >= maxLots) break;
+        const ang = stem + (k / 12) * Math.PI * 2;
+        if (sectorTaken(ang)) continue;
+        const half = 0.46;
+        for (let outer = inner + 56; outer >= inner + 18; outer -= 6) {
+          const a0 = ang - half;
+          const a1 = ang + half;
+          const wedge: Vec[] = [];
+          for (const t of [0, 0.5, 1]) {
+            const a = a0 + (a1 - a0) * t;
+            wedge.push({
+              x: bulb.center.x + Math.cos(a) * inner,
+              y: bulb.center.y + Math.sin(a) * inner,
+            });
+          }
+          for (const t of [1, 0.5, 0]) {
+            const a = a0 + (a1 - a0) * t;
+            wedge.push({
+              x: bulb.center.x + Math.cos(a) * outer,
+              y: bulb.center.y + Math.sin(a) * outer,
+            });
+          }
+          let pie = wedge;
+          if (!wedge.every((p) => inParent(p) && buildable(p))) {
+            let best: Vec[] | null = null;
+            let bestA = 0;
+            for (const loop of boundaryLoops) {
+              const clipped = clipToConvex(loop, wedge);
+              const area = Math.abs(ringArea(clipped));
+              if (clipped.length >= 3 && area > bestA) {
+                best = clipped;
+                bestA = area;
+              }
+            }
+            if (!best || bestA < 1620) continue;
+            pie = best;
+          }
+          const before = resLots.length;
+          tryLot(pie);
+          if (resLots.length > before) break;
+        }
+      }
     }
 
     const placeRibbons = () => {
@@ -3394,6 +3451,66 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           );
         }
       }
+    }
+  }
+
+  // Push each lot's back edge out to the green so a pocket beside the
+  // ravine does not stay empty. The street edge stays put.
+  if (shapedGreen) {
+    for (let i = 0; i < resLots.length; i++) {
+      const local = resLots[i]!.ring.map((p) => toLocal(frame, p));
+      const c = centroid(local);
+      let near: { p: Vec } | null = null;
+      let nd = Infinity;
+      for (const cl of roads) {
+        const hit = nearestOnPolyline(c, cl);
+        if (hit && hit.d < nd) {
+          nd = hit.d;
+          near = hit;
+        }
+      }
+      if (!near || nd > halfRow + 48) continue;
+      if (realBulbs.some((b) => len(sub(c, b.center)) < b.radius + 36)) continue;
+      const away = norm(sub(c, near.p));
+      const midAlong = dot(sub(c, near.p), away);
+      const grown = local.map((p) => {
+        if (dot(sub(p, near.p), away) < midAlong - 1) return p;
+        let q = p;
+        for (let step = 0; step < 14; step++) {
+          const next = add(q, scale(away, 4));
+          if (!inParent(next) || !buildable(next)) break;
+          if (distToOtherRoads(next, null) < halfRow + 2) break;
+          const blocked = resLots.some((other, j) => {
+            if (j === i) return false;
+            const ol = other.ring.map((pt) => toLocal(frame, pt));
+            return ol.length >= 3 && pointInPolyLocal(next, ol);
+          });
+          if (blocked) break;
+          q = next;
+        }
+        return q;
+      });
+      if (grown.length < 3) continue;
+      const acres = Math.abs(ringArea(grown)) / SQ_M_PER_ACRE;
+      if (acres < 0.4 || acres > targetAcres * 2.6) continue;
+      const samples = sampleInside(grown);
+      const clean = samples.every((s) => {
+        if (!inParent(s) || !buildable(s) || hitsRoad(s)) return false;
+        return resLots.every((other, j) => {
+          if (j === i) return true;
+          const ol = other.ring.map((pt) => toLocal(frame, pt));
+          return ol.length < 3 || !pointInPolyLocal(s, ol);
+        });
+      });
+      let fronts = false;
+      for (const p of grown) {
+        if (distToOtherRoads(p, null) <= halfRow + 16) fronts = true;
+        for (const b of realBulbs) {
+          if (Math.abs(len(sub(p, b.center)) - b.radius) <= 8) fronts = true;
+        }
+      }
+      if (!clean || !fronts) continue;
+      resLots[i] = { ring: grown.map((p) => toLatLng(frame, p)), acres };
     }
   }
 
