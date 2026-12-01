@@ -1025,7 +1025,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   const spacing =
     (depthTarget * 2 + rowWidthM) * (priorities.lessRoad ? 1.45 : 1) +
     (priorities.moreLots ? 0 : 8);
-  const bulbR = Math.max(13, Math.min(16.5, rowWidthM * 0.85));
+  const bulbR = Math.max(24, Math.min(32, rowWidthM * 2));
 
   const u = norm(sub(frontage.b, frontage.a));
   const v = norm(frontage.inward);
@@ -1124,8 +1124,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
 
   // Tile the tract. One lot-depth to the boundary, a street, then back-to-back
   // lot depths between streets. Connectors tie those streets so a clear field
-  // stays through-connected. traceLine breaks a street at steep ground or
-  // drainage; that free end becomes a cul-de-sac later.
+  // stays through-connected. A street stops at steep ground or drainage and
+  // that free end becomes a cul-de-sac.
   const streetV: number[] = [];
   const streetU: number[] = [];
   let lotDepthM = depthTarget;
@@ -1337,23 +1337,26 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     const tip = cl[end]!;
     const prev = cl[end === 0 ? 1 : cl.length - 2]!;
     const towardTip = norm(sub(tip, prev));
-    let radius = bulbR;
+    const radius = bulbR;
     let center = tip;
     let ok = false;
-    for (const inset of [radius, radius + 4, radius + 10]) {
-      center = add(tip, scale(towardTip, -Math.min(inset, polylineLength(cl) * 0.45)));
-      radius = Math.min(bulbR, Math.max(11, inset * 0.85));
+    for (const back of [bulbR * 0.2, bulbR * 0.55, bulbR * 0.9]) {
+      center = add(
+        tip,
+        scale(towardTip, -Math.min(back, polylineLength(cl) * 0.4)),
+      );
+      if (!buildable(center) || !inParent(center)) continue;
       let outside = 0;
-      const samples = 12;
+      const samples = 16;
       for (let k = 0; k < samples; k++) {
         const ang = (k / samples) * Math.PI * 2;
         const p = {
           x: center.x + Math.cos(ang) * radius,
           y: center.y + Math.sin(ang) * radius,
         };
-        if (!buildable(p)) outside++;
+        if (!buildable(p) || !inParent(p)) outside++;
       }
-      if (buildable(center) && outside <= 2) {
+      if (outside <= 7) {
         ok = true;
         break;
       }
@@ -1543,53 +1546,89 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     );
     const cells = stampBand(cl, halfRow);
     bandCells += cells;
-    // Short quads so a bend stays inside the parent.
-    for (let i = 0; i < cl.length - 1; i++) {
-      const a = cl[i]!;
-      const b = cl[i + 1]!;
-      if (len(sub(b, a)) < 3) continue;
-      const nrm = norm(perp(sub(b, a)));
-      const quad = [
-        add(a, scale(nrm, halfRow)),
-        add(b, scale(nrm, halfRow)),
-        add(b, scale(nrm, -halfRow)),
-        add(a, scale(nrm, -halfRow)),
-      ];
-      const quadLL = quad.map((p) => toLatLng(frame, p));
-      if (!quadLL.every((p) => pointInAny(rings, p))) continue;
-      if (quadLL.some((p) => reservationLL.some((r) => pointInPolygon(p, r)))) {
-        if (!crossingNoted) {
-          crossingNoted = true;
-          gaps.push(
-            "A street meets a Potential drainage area — that crossing stays unresolved and is not drawn as ordinary pavement.",
+    // One pavement polygon per street, so the road reads as a surface with an edge.
+    const inReservation = (p: Vec) => {
+      const ll = toLatLng(frame, p);
+      return reservationLL.some((r) => pointInPolygon(ll, r));
+    };
+    const pullIn = (p: Vec, center: Vec): Vec | null => {
+      if (inParent(p) && !inReservation(p)) return p;
+      for (let t = 1; t <= 5; t++) {
+        const q = lerp(p, center, t / 5);
+        if (inParent(q) && !inReservation(q)) return q;
+      }
+      return null;
+    };
+    let left: Vec[] = [];
+    let right: Vec[] = [];
+    let piece = 0;
+    const flushRoad = () => {
+      if (left.length >= 2 && right.length >= 2) {
+        const poly = left.concat(right.slice().reverse());
+        if (Math.abs(ringArea(poly)) > 20) {
+          piece += 1;
+          features.push(
+            polyFeature(
+              poly.map((p) => toLatLng(frame, p)),
+              {
+                kind: "road",
+                id: `ROW${roadN}-${piece}`,
+                label: `Proposed ROW ${roadN}`,
+                acres: 0,
+                honesty: "Assumption",
+                altId,
+              },
+            ),
           );
         }
-        continue;
+      } else if (left.length + right.length > 0 && !crossingNoted) {
+        crossingNoted = true;
+        gaps.push(
+          "A street meets a Potential drainage area — that crossing stays unresolved and is not drawn as ordinary pavement.",
+        );
       }
-      features.push(
-        polyFeature(quadLL, {
-          kind: "road",
-          id: `ROW${roadN}-${i}`,
-          label: `Proposed ROW ${roadN}`,
-          acres: 0,
-          honesty: "Assumption",
-          altId,
-        }),
-      );
+      left = [];
+      right = [];
+    };
+    for (let i = 0; i < cl.length; i++) {
+      const prev = cl[Math.max(0, i - 1)]!;
+      const next = cl[Math.min(cl.length - 1, i + 1)]!;
+      const nrm = norm(perp(sub(next, prev)));
+      const center = cl[i]!;
+      const L = pullIn(add(center, scale(nrm, halfRow)), center);
+      const R = pullIn(add(center, scale(nrm, -halfRow)), center);
+      if (!L || !R) flushRoad();
+      else {
+        left.push(L);
+        right.push(R);
+      }
     }
+    flushRoad();
   }
 
   for (const bulb of realBulbs) {
     const circle: Vec[] = [];
-    for (let k = 0; k < 18; k++) {
-      const ang = (k / 18) * Math.PI * 2;
-      circle.push({
+    for (let k = 0; k < 24; k++) {
+      const ang = (k / 24) * Math.PI * 2;
+      const raw = {
         x: bulb.center.x + Math.cos(ang) * bulb.radius,
         y: bulb.center.y + Math.sin(ang) * bulb.radius,
-      });
+      };
+      let kept = raw;
+      if (!inParent(raw) || !buildable(raw)) {
+        kept = bulb.center;
+        for (let step = 1; step <= 8; step++) {
+          const q = lerp(raw, bulb.center, step / 8);
+          if (inParent(q) && buildable(q)) {
+            kept = q;
+            break;
+          }
+        }
+      }
+      circle.push(kept);
     }
     const circleLL = circle.map((p) => toLatLng(frame, p));
-    if (!circleLL.every((p) => pointInAny(rings, p))) continue;
+    if (circleLL.filter((p) => pointInAny(rings, p)).length < 16) continue;
     culDeSacCount += 1;
     const cells = stampDisk(bulb.center, bulb.radius, "road");
     const acres = (cells * cell * cell) / SQ_M_PER_ACRE;
@@ -1818,10 +1857,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       const start = base + 0.85;
       const sweep = Math.PI * 2 - 1.7;
       const arcFront = bulb.radius + 3.2;
-      const count = Math.max(
-        5,
-        Math.min(8, Math.round((sweep * arcFront) / (frontageM * 0.72))),
-      );
+      const count = 5;
       const stepA = sweep / count;
       for (let i = 0; i < count; i++) {
         if (resLots.length >= maxLots) break;
@@ -1835,12 +1871,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         const outerWant = Math.sqrt(
           arcFront * arcFront + (2 * lotArea) / Math.max(stepA, 0.2),
         );
-        const depth = Math.min(
-          room,
-          bulb.radius * 1.35,
-          Math.max(0, outerWant - arcFront),
-        );
-        if (depth < 16) continue;
+        const depth = Math.min(room, 58, Math.max(36, outerWant - arcFront));
+        if (depth < 28 || room < 28) continue;
         const outer = arcFront + depth;
         const wedge: Vec[] = [];
         for (const t of [0, 0.5, 1]) {
@@ -1861,6 +1893,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         acceptLot(wedge);
       }
     }
+
 
     const puOf = (p: Vec) => dot(sub(p, origin), u);
     const pvOf = (p: Vec) => dot(sub(p, origin), v);
@@ -2057,6 +2090,62 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         );
         for (const s of sampleInside(best)) stamp.set(keyOf(s), "hold");
       }
+    }
+  }
+
+  if (reservationLL.length) {
+    const ringsLocal = reservationLL.map((ll) => ll.map((p) => toLocal(frame, p)));
+    const nearestRingPoint = (p: Vec) => {
+      let best = p;
+      let bestD = Infinity;
+      for (const ring of ringsLocal) {
+        for (let i = 0; i < ring.length; i++) {
+          const a = ring[i]!;
+          const b = ring[(i + 1) % ring.length]!;
+          const ab = sub(b, a);
+          const ab2 = dot(ab, ab);
+          let t = ab2 < 1e-6 ? 0 : dot(sub(p, a), ab) / ab2;
+          t = Math.max(0, Math.min(1, t));
+          const q = add(a, scale(ab, t));
+          const d = len(sub(p, q));
+          if (d < bestD) {
+            bestD = d;
+            best = q;
+          }
+        }
+      }
+      return { p: best, d: bestD };
+    };
+    for (const lot of resLots) {
+      const poly = lot.ring.map((p) => toLocal(frame, p));
+      if (poly.length >= 2) {
+        const a = poly[0]!;
+        const b = poly[poly.length - 1]!;
+        if (len(sub(a, b)) < 0.05) poly.pop();
+      }
+      const ranked = poly
+        .map((p, i) => ({ i, d: nearestRingPoint(p).d }))
+        .sort((a, b) => a.d - b.d);
+      if (!ranked.length || ranked[0]!.d > 22) continue;
+      const move = new Set(ranked.slice(0, 2).map((r) => r.i));
+      let changed = false;
+      const next = poly.map((p, i) => {
+        if (!move.has(i)) return p;
+        const hit = nearestRingPoint(p);
+        if (hit.d < 3 || hit.d > 22) return p;
+        const moved = add(hit.p, scale(norm(sub(p, hit.p)), 3));
+        if (!inParent(moved)) return p;
+        const ll = toLatLng(frame, moved);
+        if (reservationLL.some((r) => pointInPolygon(ll, r))) return p;
+        changed = true;
+        return moved;
+      });
+      if (!changed) continue;
+      const ll = next.map((p) => toLatLng(frame, p));
+      const acres = acresOfRing(ll);
+      if (acres < 0.28 || acres > targetAcres * 3.2) continue;
+      lot.ring = ll;
+      lot.acres = acres;
     }
   }
 
