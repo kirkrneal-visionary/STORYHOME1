@@ -737,6 +737,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   const reservationLL: LatLng[][] = [];
   const features: SubdivideConceptFeature[] = [];
   let greenAcres = 0;
+  let shapedGreen = false;
   let drainageAcres = 0;
 
   const pullRing = (ring: Vec[]): LatLng[] | null => {
@@ -1217,6 +1218,214 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     return distToOtherRoads(p, self) < 20;
   };
 
+  // Bend the reserved corridor so it is not a straight band. The center
+  // follows the middle of the parcel at each station (the notch and the
+  // step move that middle), and the width follows the drainage, which is
+  // wider at the low end. Streets then follow that edge.
+  if (reservationLL.length > 0) {
+    let bMinX = Infinity;
+    let bMaxX = -Infinity;
+    let bMinY = Infinity;
+    let bMaxY = -Infinity;
+    for (const loop of boundaryLoops) {
+      for (const p of loop) {
+        bMinX = Math.min(bMinX, p.x);
+        bMaxX = Math.max(bMaxX, p.x);
+        bMinY = Math.min(bMinY, p.y);
+        bMaxY = Math.max(bMaxY, p.y);
+      }
+    }
+    const gStep = 16;
+    const gCols = Math.max(1, Math.ceil((bMaxX - bMinX) / gStep));
+    const gRows = Math.max(1, Math.ceil((bMaxY - bMinY) / gStep));
+    const cellOf = (col: number, row: number): Vec => ({
+      x: bMinX + (col + 0.5) * gStep,
+      y: bMaxY - (row + 0.5) * gStep,
+    });
+    const onReserve: boolean[][] = Array.from({ length: gRows }, () =>
+      Array(gCols).fill(false),
+    );
+    for (let row = 0; row < gRows; row++) {
+      for (let col = 0; col < gCols; col++) {
+        const p = cellOf(col, row);
+        if (!inParent(p)) continue;
+        const ll = toLatLng(frame, p);
+        if (reservationLL.some((r) => pointInPolygon(ll, r))) onReserve[row]![col] = true;
+      }
+    }
+    type Span = { y: number; mid: number; half: number; shift: number };
+    const spans: Span[] = [];
+    for (let row = 0; row < gRows; row++) {
+      let c0 = -1;
+      let c1 = -1;
+      for (let col = 0; col < gCols; col++) {
+        if (!onReserve[row]![col]) continue;
+        if (c0 < 0) c0 = col;
+        c1 = col;
+      }
+      if (c0 < 0 || c1 < 0) continue;
+      const y = cellOf(0, row).y;
+      const x0 = cellOf(c0, row).x;
+      const x1 = cellOf(c1, row).x;
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let x = bMinX; x <= bMaxX; x += gStep) {
+        if (!inParent({ x, y })) continue;
+        lo = Math.min(lo, x);
+        hi = Math.max(hi, x);
+      }
+      const mid = (x0 + x1) / 2;
+      const parcelMid = Number.isFinite(lo) ? (lo + hi) / 2 : mid;
+      const shift = Math.max(-52, Math.min(52, parcelMid - mid));
+      spans.push({ y, mid, half: Math.max(18, (x1 - x0) / 2), shift });
+    }
+    const drainagePts: Vec[] = [];
+    for (const f of features) {
+      if (f.properties.kind !== "drainage_reservation" || f.geometry.type !== "Polygon") {
+        continue;
+      }
+      for (const c of f.geometry.coordinates[0]!) {
+        drainagePts.push(toLocal(frame, { lng: c[0]!, lat: c[1]! }));
+      }
+    }
+    for (const p of drainagePts) {
+      if (spans.some((s) => Math.abs(s.y - p.y) <= gStep * 0.75)) continue;
+      let nearest = spans[0];
+      let nd = Infinity;
+      for (const s of spans) {
+        const d = Math.abs(s.y - p.y);
+        if (d < nd) {
+          nd = d;
+          nearest = s;
+        }
+      }
+      if (!nearest) continue;
+      spans.push({ y: p.y, mid: nearest.mid, half: nearest.half, shift: nearest.shift });
+    }
+    spans.sort((a, b) => b.y - a.y);
+    if (spans.length >= 6) {
+      const smoothN = (pick: (s: Span) => number, w: number) => {
+        const raw = spans.map(pick);
+        return raw.map((_, i) => {
+          let sum = 0;
+          let n = 0;
+          for (let k = -w; k <= w; k++) {
+            const j = i + k;
+            if (j < 0 || j >= raw.length) continue;
+            sum += raw[j]!;
+            n += 1;
+          }
+          return sum / Math.max(1, n);
+        });
+      };
+      const mids = smoothN((s) => s.mid, 4);
+      const halves = smoothN((s) => s.half, 3);
+      const shifts = smoothN((s) => s.shift, 4);
+      const halvesSorted = halves.slice().sort((a, b) => a - b);
+      const medianHalf = halvesSorted[Math.floor(halvesSorted.length / 2)] ?? 30;
+      const need = halves.map((h) => h);
+      for (const p of drainagePts) {
+        let nearest = 0;
+        let nd = Infinity;
+        for (let i = 0; i < spans.length; i++) {
+          const d = Math.abs(spans[i]!.y - p.y);
+          if (d < nd) {
+            nd = d;
+            nearest = i;
+          }
+        }
+        const center = mids[nearest]! + shifts[nearest]!;
+        const reach = Math.min(130, Math.abs(p.x - center) + 18);
+        for (let k = -1; k <= 1; k++) {
+          const j = nearest + k;
+          if (j < 0 || j >= need.length) continue;
+          need[j] = Math.max(need[j]!, reach);
+        }
+      }
+      const buildRing = () => {
+        const left: Vec[] = [];
+        const right: Vec[] = [];
+        for (let i = 0; i < spans.length; i++) {
+          const t = spans.length === 1 ? 0 : i / (spans.length - 1);
+          const wide = halves[i]! > medianHalf * 1.12 || need[i]! > halves[i]! + 4;
+          const neck = wide ? 1 : 0.75 + 0.25 * Math.sin(Math.PI * t);
+          const half = Math.max(need[i]!, Math.max(18, halves[i]! * neck));
+          const x = mids[i]! + shifts[i]!;
+          const y = spans[i]!.y;
+          left.push({ x: x - half, y });
+          right.push({ x: x + half, y });
+        }
+        let ring = [...left, ...right.slice().reverse()];
+        for (let pass = 0; pass < 2; pass++) {
+          const next: Vec[] = [];
+          const n = ring.length;
+          for (let i = 0; i < n; i++) {
+            const a = ring[i]!;
+            const b = ring[(i + 1) % n]!;
+            next.push(lerp(a, b, 0.3), lerp(a, b, 0.7));
+          }
+          ring = next;
+        }
+        return ring;
+      };
+      let shaped = buildRing();
+      const outsideDrainage = (ring: Vec[]) => {
+        const ll = ring.map((p) => toLatLng(frame, p));
+        return drainagePts.filter((p) => !pointInPolygon(toLatLng(frame, p), ll));
+      };
+      for (let grow = 0; grow < 4; grow++) {
+        const out = outsideDrainage(shaped);
+        if (out.length === 0) break;
+        for (const p of out) {
+          let nearest = 0;
+          let nd = Infinity;
+          for (let i = 0; i < spans.length; i++) {
+            const d = Math.abs(spans[i]!.y - p.y);
+            if (d < nd) {
+              nd = d;
+              nearest = i;
+            }
+          }
+          if (need[nearest]! >= 130) continue;
+          for (let k = -1; k <= 1; k++) {
+            const j = nearest + k;
+            if (j < 0 || j >= need.length) continue;
+            need[j] = Math.min(130, need[j]! + 10);
+          }
+        }
+        shaped = buildRing();
+      }
+      const ll = dedupeRing(shaped.map((p) => toLatLng(frame, p)));
+      const acres = acresOfRing(ll);
+      if (ll.length >= 4 && acres >= 1) {
+        for (let i = features.length - 1; i >= 0; i--) {
+          if (features[i]!.properties.kind === "green") features.splice(i, 1);
+        }
+        greenAcres = acres;
+        features.push(
+          polyFeature(ll, {
+            kind: "green",
+            id: "G1",
+            label: `Steep ground · ${acres.toFixed(2)} ac`,
+            acres: Number(acres.toFixed(4)),
+            honesty: "Calculated",
+            altId,
+          }),
+        );
+        const kept: LatLng[][] = [];
+        for (const f of features) {
+          if (f.properties.kind !== "drainage_reservation" || f.geometry.type !== "Polygon") {
+            continue;
+          }
+          kept.push(f.geometry.coordinates[0]!.map((c) => ({ lng: c[0]!, lat: c[1]! })));
+        }
+        reservationLL.length = 0;
+        reservationLL.push(ll, ...kept);
+        shapedGreen = true;
+      }
+    }
+  }
+
   // Steep ground and drainage bend the streets. The centerline sits between
   // the reserved edge and the parcel edge, so a wider ravine or a boundary
   // notch moves the road. Smoothing turns those shifts into a curve. The
@@ -1502,10 +1711,10 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       let donor: Vec[] | null = null;
       let best = Infinity;
       for (const other of roads) {
-        if (other === cl || polylineLength(other) < 70 || fullPeak(other) < 12) continue;
+        if (other === cl || polylineLength(other) < 70 || fullPeak(other) < 8) continue;
         const om = other[Math.floor(other.length / 2)]!;
         const dist = Math.abs(cross(mid) - cross(om));
-        if (dist < 36 || dist > 190 || dist >= best) continue;
+        if (dist < 36 || dist > 280 || dist >= best) continue;
         best = dist;
         donor = other;
       }
@@ -1814,6 +2023,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     const ringRoom = (center: Vec): number => {
       let outside = 0;
       let room = 0;
+      let far = 0;
       for (let k = 0; k < 12; k++) {
         const ang = (k / 12) * Math.PI * 2;
         const rim = {
@@ -1824,6 +2034,10 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           x: center.x + Math.cos(ang) * (bulbR + 36),
           y: center.y + Math.sin(ang) * (bulbR + 36),
         };
+        const deep = {
+          x: center.x + Math.cos(ang) * (bulbR + 54),
+          y: center.y + Math.sin(ang) * (bulbR + 54),
+        };
         if (!buildable(rim) || !inParent(rim)) outside++;
         if (
           buildable(lot) &&
@@ -1832,8 +2046,15 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         ) {
           room++;
         }
+        if (
+          buildable(deep) &&
+          inParent(deep) &&
+          distToOtherRoads(deep, null) > halfRow + 4
+        ) {
+          far++;
+        }
       }
-      return outside <= 4 ? room : 0;
+      return outside <= 4 && room >= 6 ? room + far * 0.5 : 0;
     };
     const trimEnd = (cl: Vec[], end: 0 | 1, back: number, center: Vec) => {
       const total = polylineLength(cl);
@@ -1884,7 +2105,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       for (const end of [0, 1] as const) {
         if (endpointJoined(cl[end]!, cl)) continue;
         const total = polylineLength(cl);
-        for (const back of [18, 36, 54, 78]) {
+        for (const back of [18, 40, 70, 104]) {
           if (back > total - 24) continue;
           const station = end === 1 ? total - back : back;
           const at = pointAlong(cl, station);
@@ -2597,6 +2818,99 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         if (bad || !touchesStreet(pie)) continue;
         acceptLot(pie);
       }
+      const around = resLots.filter((lot) => {
+        const c = centroid(lot.ring.map((p) => toLocal(frame, p)));
+        return len(sub(c, bulb.center)) < bulb.radius + 78;
+      }).length;
+      if (around >= 4) continue;
+      const gap2 = 0.46;
+      const sweep2 = Math.PI * 2 - gap2;
+      const count2 = 4;
+      for (let i = 0; i < count2; i++) {
+        if (resLots.length >= maxLots) break;
+        const a0 = stem + gap2 / 2 + (sweep2 * i) / count2;
+        const a1 = stem + gap2 / 2 + (sweep2 * (i + 1)) / count2;
+        const bis = (a0 + a1) / 2;
+        const dir = { x: Math.cos(bis), y: Math.sin(bis) };
+        let outer = inner + 28;
+        while (outer < inner + 96) {
+          const p = add(bulb.center, scale(dir, outer + 3));
+          if (!inParent(p) || !buildable(p)) break;
+          let blocking = false;
+          for (const cl of roads) {
+            const hit = nearestOnPolyline(p, cl);
+            if (
+              hit &&
+              hit.d < halfRow + 1 &&
+              len(sub(hit.p, bulb.center)) > bulb.radius + 6
+            ) {
+              blocking = true;
+              break;
+            }
+          }
+          if (blocking) break;
+          outer += 4;
+        }
+        if (outer < inner + 22) continue;
+        const wedge: Vec[] = [];
+        for (const t of [0, 0.5, 1]) {
+          const ang = a0 + (a1 - a0) * t;
+          wedge.push({
+            x: bulb.center.x + Math.cos(ang) * inner,
+            y: bulb.center.y + Math.sin(ang) * inner,
+          });
+        }
+        for (const t of [1, 0.5, 0]) {
+          const ang = a0 + (a1 - a0) * t;
+          wedge.push({
+            x: bulb.center.x + Math.cos(ang) * outer,
+            y: bulb.center.y + Math.sin(ang) * outer,
+          });
+        }
+        let pie = wedge;
+        if (!wedge.every((p) => inParent(p) && buildable(p))) {
+          let best: Vec[] | null = null;
+          let bestA = 0;
+          for (const loop of boundaryLoops) {
+            const clipped = clipToConvex(loop, wedge);
+            const area = Math.abs(ringArea(clipped));
+            if (clipped.length >= 3 && area > bestA) {
+              best = clipped;
+              bestA = area;
+            }
+          }
+          if (!best || bestA < 220) continue;
+          pie = best;
+        }
+        const ll = pie.map((p) => toLatLng(frame, p));
+        if (!ll.every((p) => pointInAny(rings, p))) continue;
+        if (ll.some((p) => reservationLL.some((r) => pointInPolygon(p, r)))) continue;
+        const samples = sampleInside(pie);
+        if (samples.length < 3) continue;
+        let bad = false;
+        for (const s of samples) {
+          if (!inParent(s)) {
+            bad = true;
+            break;
+          }
+          const mark = stamp.get(keyOf(s));
+          if (mark === "lot" || mark === "hold") {
+            bad = true;
+            break;
+          }
+          const sll = toLatLng(frame, s);
+          if (reservationLL.some((r) => pointInPolygon(sll, r))) {
+            bad = true;
+            break;
+          }
+          if (hitsRoad(s) && len(sub(s, bulb.center)) > bulb.radius + 8) {
+            bad = true;
+            break;
+          }
+        }
+        if (bad || !touchesStreet(pie)) continue;
+        acceptLot(pie);
+      }
     }
 
     const placeRibbons = () => {
@@ -2804,7 +3118,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
             else farMask[cell.r]![cell.c] = true;
           }
           for (const poly of maskToRings(nearMask, cols, rows, corner)) placeHole(poly);
-          if (!reservationLL.length) continue;
+          if (!reservationLL.length || shapedGreen) continue;
           for (const poly of maskToRings(farMask, cols, rows, corner)) {
             const ll = pullRing(poly);
             if (!ll) continue;
@@ -3045,7 +3359,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
             q.push({ c: nc, r: nr });
           }
         }
-        if (comp.length * step * step < 1400) continue;
+        if (comp.length * step * step < 1400 || shapedGreen) continue;
         const mask: boolean[][] = Array.from({ length: rows }, () => Array(cols).fill(false));
         for (const cell of comp) mask[cell.r]![cell.c] = true;
         for (const poly of maskToRings(mask, cols, rows, corner)) {
@@ -3096,7 +3410,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     );
   }
 
-  if (reservationLL.length > 0) {
+  if (reservationLL.length > 0 && !shapedGreen) {
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -3125,29 +3439,6 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         if (inCore) {
           mask[row]![col] = true;
           core[row]![col] = true;
-        }
-      }
-    }
-    for (let grow = 0; grow < 1; grow++) {
-      for (let row = 0; row < rows; row++) {
-        for (let col = 0; col < cols; col++) {
-          if (core[row]![col]) continue;
-          let touch = false;
-          for (const [dr, dc] of [
-            [1, 0],
-            [-1, 0],
-            [0, 1],
-            [0, -1],
-          ] as const) {
-            const rr = row + dr;
-            const cc = col + dc;
-            if (rr >= 0 && cc >= 0 && rr < rows && cc < cols && core[rr]![cc]) touch = true;
-          }
-          if (!touch) continue;
-          const p = { x: minX + (col + 0.5) * step, y: maxY - (row + 0.5) * step };
-          const ll = toLatLng(frame, p);
-          if (!inParent(p) || resLots.some((lot) => pointInPolygon(ll, lot.ring))) continue;
-          mask[row]![col] = true;
         }
       }
     }
@@ -3230,13 +3521,15 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         }
         return p;
       });
-      for (let pass = 0; pass < 3; pass++) {
+      for (let pass = 0; pass < 8; pass++) {
         const ringLL = cleared.map((p) => toLatLng(frame, p));
+        let hit = false;
         for (const lot of resLots) {
-          const stepN = Math.max(1, Math.floor(lot.ring.length / 6));
+          const stepN = Math.max(1, Math.floor(lot.ring.length / 8));
           for (let i = 0; i < lot.ring.length; i += stepN) {
             const sample = lot.ring[i]!;
             if (!pointInPolygon(sample, ringLL)) continue;
+            hit = true;
             const at = toLocal(frame, sample);
             let nearest = 0;
             let bestD = Infinity;
@@ -3247,11 +3540,16 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
                 nearest = k;
               }
             }
-            for (const k of [nearest, (nearest + 1) % cleared.length, (nearest + cleared.length - 1) % cleared.length]) {
-              cleared[k] = lerp(cleared[k]!, mid, 0.22);
+            for (const k of [
+              nearest,
+              (nearest + 1) % cleared.length,
+              (nearest + cleared.length - 1) % cleared.length,
+            ]) {
+              cleared[k] = lerp(cleared[k]!, mid, 0.4);
             }
           }
         }
+        if (!hit) break;
       }
       const ll = dedupeRing(cleared.map((p) => toLatLng(frame, p)));
       const acres = acresOfRing(ll);
