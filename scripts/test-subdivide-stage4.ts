@@ -313,6 +313,14 @@ if (!("error" in irreg)) {
       .every((f) => /^R\d+ · \d+\.\d{2} ac$/.test(f.properties.label)),
     "lot labels use final acres",
   );
+  const lotIds = bal.features
+    .filter((f) => f.properties.kind === "residential_lot")
+    .map((f) => f.properties.id);
+  assert.equal(new Set(lotIds).size, lotIds.length, "lot numbers are unique");
+  assert.ok(
+    bal.summary.residentialAcres > 40,
+    `field lots should cover the buildable land, got ${bal.summary.residentialAcres.toFixed(1)} ac`,
+  );
   const yieldAlt = irreg.alternatives[1]!;
   const greenAlt = irreg.alternatives[2]!;
   assert.ok(

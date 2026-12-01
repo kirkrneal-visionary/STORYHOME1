@@ -379,8 +379,8 @@ function maskToRings(
     while (e && !used.has(e) && guard++ < 20000) {
       used.add(e);
       ring.push({ x: e.ax, y: e.ay });
-      const nexts = from.get(qkey(e.bx, e.by)) ?? [];
-      e = nexts.find((n) => !used.has(n));
+      const nexts: E[] = from.get(qkey(e.bx, e.by)) ?? [];
+      e = nexts.find((n: E) => !used.has(n));
     }
     if (ring.length >= 3 && ringAreaLocal(ring) > 180) rings.push(ring);
   }
@@ -1122,73 +1122,83 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     }
   }
 
-  if (simpleField) {
-    const maxCross = priorities.lessRoad ? 1 : priorities.moreLots ? 5 : 3;
-    const vStart = Math.max(entranceV, minV) + halfRow;
-    const vLimit = maxV - Math.min(depthTarget * 0.35, 40);
-    const crossVs: number[] = [];
-    const firstV = vStart + Math.min(depthTarget, Math.max(36, depthV * 0.22));
-    for (
-      let vv = firstV;
-      vv < vLimit && crossVs.length < maxCross;
-      vv += spacing
-    ) {
-      crossVs.push(vv);
-    }
-    if (!crossVs.length && depthV > 70) {
-      crossVs.push(vStart + Math.min(depthV * 0.45, depthTarget + halfRow));
-    }
-
-    const inset = Math.min(
-      Math.max(halfRow + 28, depthTarget * 0.9),
-      widthU * 0.3,
+  // Tile the tract. One lot-depth to the boundary, a street, then back-to-back
+  // lot depths between streets. Connectors tie those streets so a clear field
+  // stays through-connected. traceLine breaks a street at steep ground or
+  // drainage; that free end becomes a cul-de-sac later.
+  const streetV: number[] = [];
+  const streetU: number[] = [];
+  let lotDepthM = depthTarget;
+  {
+    const ideal = Math.max(
+      34,
+      Math.min(150, priorities.moreLots ? depthTarget * 0.78 : depthTarget),
     );
-    // One more connector only when another full double-loaded block fits.
-    let nConn =
-      1 + Math.floor(Math.max(0, widthU - inset * 2) / Math.max(80, spacing));
-    if (priorities.lessRoad) nConn = Math.min(nConn, 2);
-    nConn = Math.max(1, Math.min(4, nConn));
-    const uPositions: number[] = [];
-    if (nConn === 1) {
-      uPositions.push(
-        Math.max(minU + halfRow, Math.min(maxU - halfRow, entranceU)),
+    const limitN = priorities.lessRoad ? 2 : priorities.moreLots ? 8 : 5;
+    let bestN = 1;
+    let bestDepth = Math.max(30, (depthV - rowWidthM) / 2);
+    let bestErr = Infinity;
+    const maxN = Math.max(1, Math.min(limitN, Math.floor(Math.max(depthV, 1) / 80)));
+    for (let n = 1; n <= maxN; n++) {
+      const depth = (depthV - n * rowWidthM) / (2 * n);
+      if (depth < 28) continue;
+      const err = Math.abs(depth - ideal);
+      if (err < bestErr) {
+        bestErr = err;
+        bestN = n;
+        bestDepth = depth;
+      }
+    }
+    lotDepthM = bestDepth;
+    for (let i = 0; i < bestN; i++) {
+      streetV.push(minV + bestDepth + halfRow + i * (2 * bestDepth + rowWidthM));
+    }
+    const block = frontageM * (priorities.lessRoad ? 9 : priorities.moreLots ? 4.2 : 6.2);
+    let nConn = Math.max(2, Math.round(widthU / Math.max(90, block)));
+    if (priorities.lessRoad) nConn = 1;
+    nConn = Math.min(6, nConn);
+    const uInset = Math.min(bestDepth, Math.max(36, widthU * 0.12));
+    const uLo = minU + uInset + halfRow;
+    const uHi = maxU - uInset - halfRow;
+    if (!(uHi > uLo + 30)) {
+      streetU.push(
+        Math.max(minU + halfRow + 6, Math.min(maxU - halfRow - 6, entranceU)),
       );
     } else {
-      const span = Math.max(40, widthU - inset * 2);
       for (let i = 0; i < nConn; i++) {
         const t = nConn === 1 ? 0.5 : i / (nConn - 1);
-        uPositions.push(minU + inset + t * span);
+        streetU.push(uLo + t * (uHi - uLo));
       }
+      let near = 0;
+      let nearD = Infinity;
+      for (let i = 0; i < streetU.length; i++) {
+        const d = Math.abs(streetU[i]! - entranceU);
+        if (d < nearD) {
+          nearD = d;
+          near = i;
+        }
+      }
+      streetU[near] = Math.max(
+        minU + halfRow + 6,
+        Math.min(maxU - halfRow - 6, entranceU),
+      );
     }
-
-    const vEnd = crossVs.length ? crossVs[crossVs.length - 1]! : vStart + depthV * 0.6;
-    if (uPositions.length >= 2) {
-      const u0 = Math.min(...uPositions);
-      const u1 = Math.max(...uPositions);
-      for (const vv of crossVs) {
-        const a = add(origin, add(scale(u, u0), scale(v, vv)));
-        const b = add(origin, add(scale(u, u1), scale(v, vv)));
-        for (const seg of traceLine(a, b)) pushRoad(seg);
-      }
-      for (const uu of uPositions) {
-        const a = add(origin, add(scale(u, uu), scale(v, Math.min(entranceV, vStart))));
-        const b = add(origin, add(scale(u, uu), scale(v, vEnd)));
-        for (const seg of traceLine(a, b)) pushRoad(seg);
-      }
-      const nearEntrance = uPositions.some((uu) => Math.abs(uu - entranceU) < 22);
-      if (!nearEntrance && crossVs.length) {
-        const a = add(origin, add(scale(u, entranceU), scale(v, entranceV)));
-        const b = add(
-          origin,
-          add(scale(u, entranceU), scale(v, crossVs[0]!)),
-        );
-        for (const seg of traceLine(a, b)) pushRoad(seg);
-      }
-    } else {
-      const uu = uPositions[0]!;
-      const a = add(origin, add(scale(u, uu), scale(v, entranceV)));
-      const b = add(origin, add(scale(u, uu), scale(v, Math.max(vEnd, entranceV + 40))));
-      for (const seg of traceLine(a, b, 12)) pushRoad(seg);
+    const uWest = priorities.lessRoad ? minU + halfRow + 4 : Math.min(...streetU);
+    const uEast = priorities.lessRoad ? maxU - halfRow - 4 : Math.max(...streetU);
+    const vSouth = Math.min(...streetV);
+    const vNorth = Math.max(...streetV);
+    for (const vv of streetV) {
+      const a = add(origin, add(scale(u, uWest), scale(v, vv)));
+      const b = add(origin, add(scale(u, uEast), scale(v, vv)));
+      for (const seg of traceLine(a, b)) pushRoad(seg);
+    }
+    for (const uu of streetU) {
+      const a = add(
+        origin,
+        add(scale(u, uu), scale(v, Math.min(entranceV, vSouth))),
+      );
+      const b = add(origin, add(scale(u, uu), scale(v, vNorth)));
+      for (const seg of traceLine(a, b)) pushRoad(seg);
     }
   }
 
@@ -1384,7 +1394,18 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
             cl.splice(joinAt + 1);
           }
         } else if (longEnough && pass === 1 && !endpointJoined(cl[end]!, cl)) {
-          capFreeEnd(cl, end);
+          const tip = cl[end]!;
+          const prev = cl[end === 0 ? 1 : cl.length - 2]!;
+          const dir = norm(sub(tip, prev));
+          let reservedAhead = false;
+          for (const d of [8, 16, 28]) {
+            const p = add(tip, scale(dir, d));
+            if (!inParent(p)) break;
+            if (!buildable(p)) reservedAhead = true;
+          }
+          // A free end at the property line stays a through-street stop.
+          // A free end at steep ground or drainage becomes a cul-de-sac.
+          if (reservedAhead) capFreeEnd(cl, end);
         }
       }
     }
@@ -1412,12 +1433,29 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   // A second pass of bulbs in case trimming created a new free end.
   for (const cl of roads) {
     if (cl.length < 2) continue;
-    if (!endpointJoined(cl[0]!, cl) && polylineLength(cl) >= Math.max(52, frontageM * 1.5)) {
+    const reservedAheadOf = (tip: Vec, prev: Vec) => {
+      const dir = norm(sub(tip, prev));
+      for (const d of [8, 16, 28]) {
+        const p = add(tip, scale(dir, d));
+        if (!inParent(p)) return false;
+        if (!buildable(p)) return true;
+      }
+      return false;
+    };
+    if (
+      !endpointJoined(cl[0]!, cl) &&
+      polylineLength(cl) >= Math.max(52, frontageM * 1.5) &&
+      reservedAheadOf(cl[0]!, cl[1]!)
+    ) {
       const already = bulbs.some((b) => len(sub(b.center, cl[0]!)) < 8);
       if (!already) capFreeEnd(cl, 0);
     }
     const last = cl[cl.length - 1]!;
-    if (!endpointJoined(last, cl) && polylineLength(cl) >= Math.max(52, frontageM * 1.5)) {
+    if (
+      !endpointJoined(last, cl) &&
+      polylineLength(cl) >= Math.max(52, frontageM * 1.5) &&
+      reservedAheadOf(last, cl[cl.length - 2]!)
+    ) {
       const already = bulbs.some((b) => len(sub(b.center, last)) < 8);
       if (!already) capFreeEnd(cl, 1);
     }
@@ -1647,6 +1685,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           }),
         );
         for (const p of strip) stampDisk(p, 8, "hold");
+        reservationLL.push(stripLL);
       }
     }
     if (!commercialLotCount) {
@@ -1657,8 +1696,10 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
   }
 
   const maxLots = Math.max(
-    4,
-    Math.floor((parentAcres * 0.9) / Math.max(lotGoals.minAcres, 0.25)),
+    8,
+    Math.floor(
+      parentAcres / Math.max(0.35, Math.min(lotGoals.minAcres, targetAcres) * 0.62),
+    ),
   );
 
   const resLots: { ring: LatLng[]; acres: number }[] = [];
@@ -1735,10 +1776,10 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     const ll = corners.map((p) => toLatLng(frame, p));
     const acres = acresOfRing(ll);
     const acreFloor = priorities.moreLots
-      ? lotGoals.minAcres * 0.55
-      : lotGoals.minAcres * 0.7;
-    if (acres + 1e-6 < Math.max(0.3, acreFloor)) return;
-    if (acres > targetAcres * 1.85) return;
+      ? lotGoals.minAcres * 0.4
+      : lotGoals.minAcres * 0.45;
+    if (acres + 1e-6 < Math.max(0.28, acreFloor)) return;
+    if (acres > targetAcres * 2.6) return;
     if (resLots.length >= maxLots) return;
     for (const s of sampleInside(corners)) stamp.set(keyOf(s), "lot");
     resLots.push({ ring: ll, acres });
@@ -1794,7 +1835,11 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         const outerWant = Math.sqrt(
           arcFront * arcFront + (2 * lotArea) / Math.max(stepA, 0.2),
         );
-        const depth = Math.min(room, Math.max(0, outerWant - arcFront));
+        const depth = Math.min(
+          room,
+          bulb.radius * 1.35,
+          Math.max(0, outerWant - arcFront),
+        );
         if (depth < 16) continue;
         const outer = arcFront + depth;
         const wedge: Vec[] = [];
@@ -1817,87 +1862,156 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       }
     }
 
-    for (const cl of roads) {
-      if (resLots.length >= maxLots) break;
-      const total = polylineLength(cl);
-      const endSkip = (end: Vec) => {
-        if (realBulbs.some((b) => len(sub(b.center, end)) < bulbR + 2)) {
-          return bulbR + frontageM * 0.35;
+    const puOf = (p: Vec) => dot(sub(p, origin), u);
+    const pvOf = (p: Vec) => dot(sub(p, origin), v);
+    const uvAt = (uu: number, vv: number) =>
+      add(origin, add(scale(u, uu), scale(v, vv)));
+    const uvBox = (ua: number, ub: number, va: number, vb: number): Vec[] => [
+      uvAt(ua, va),
+      uvAt(ub, va),
+      uvAt(ub, vb),
+      uvAt(ua, vb),
+    ];
+    const clipBox = (box: Vec[]): Vec[][] => {
+      const out: Vec[][] = [];
+      for (const loop of boundaryLoops) {
+        const clipped = clipToConvex(loop, box);
+        if (clipped.length >= 3 && Math.abs(ringArea(clipped)) > 70) out.push(clipped);
+      }
+      return out;
+    };
+    const samplePoly = (poly: Vec[]): Vec[] => {
+      const xs = poly.map((p) => p.x);
+      const ys = poly.map((p) => p.y);
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const p of poly) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const out: Vec[] = [];
+      const step = Math.max(6, Math.min(14, (maxX - minX) / 4));
+      for (let x = minX; x <= maxX; x += step) {
+        for (let y = minY; y <= maxY; y += step) {
+          const p = { x, y };
+          if (pointInPolyLocal(p, poly)) out.push(p);
         }
-        if (distToOtherRoads(end, cl) < 22) return halfRow + frontageM * 0.25;
-        return frontageM * 0.15;
-      };
-      let cursor = endSkip(cl[0]!);
-      const stop = total - endSkip(cl[cl.length - 1]!);
-      while (cursor + frontageM <= stop && resLots.length < maxLots) {
-        const at = pointAlong(cl, cursor + frontageM * 0.5);
-        const at0 = pointAlong(cl, cursor);
-        const at1 = pointAlong(cl, cursor + frontageM);
-        if (!at || !at0 || !at1) break;
-        const turn = Math.abs(
-          Math.atan2(
-            at0.along.x * at1.along.y - at0.along.y * at1.along.x,
-            dot(at0.along, at1.along),
-          ),
-        );
-        for (const side of [1, -1] as const) {
-          if (resLots.length >= maxLots) break;
-          const normal = scale(perp(at.along), side);
-          const curb0 = add(at0.p, scale(norm(perp(at0.along)), (halfRow + 1.6) * side));
-          const curb1 = add(at1.p, scale(norm(perp(at1.along)), (halfRow + 1.6) * side));
-          const room = clearance(
-            add(at.p, scale(normal, halfRow + 2)),
-            norm(normal),
-            depthTarget * 1.35,
-          );
-          const fillBlock = room < depthTarget * 1.45;
-          let depth = Math.max(
-            0,
-            Math.min(room - 1, fillBlock ? room - 1 : depthTarget * 1.15),
-          );
-          const curbWidth = Math.max(10, len(sub(curb0, curb1)));
-          const depthCap = (targetAcres * 1.45 * SQ_M_PER_ACRE) / curbWidth;
-          depth = Math.min(depth, depthCap);
-          if (depth < 24) continue;
-          let corners: Vec[];
-          if (turn > 0.22) {
-            // Outside of a curve: curb edge shorter than the rear edge.
-            const radius = Math.max(18, frontageM / Math.max(0.15, turn));
-            const flare = (radius + depth) / radius;
-            const midCurb = scale(add(curb0, curb1), 0.5);
-            const backMid = add(midCurb, scale(norm(normal), depth));
-            const backHalf = (frontageM * flare) / 2;
-            const backDir = norm(sub(curb1, curb0));
-            corners = [
-              curb0,
-              curb1,
-              add(backMid, scale(backDir, backHalf)),
-              add(backMid, scale(backDir, -backHalf)),
-            ];
-            // If this side is the inside of the curve, a flare makes the curb longer.
-            // Keep a rectangle there so the street edge stays the front.
-            const curbW = len(sub(curb1, curb0));
-            const backW = len(sub(corners[2]!, corners[3]!));
-            if (backW + 0.5 < curbW) {
-              corners = [
-                curb0,
-                curb1,
-                add(curb1, scale(norm(normal), depth)),
-                add(curb0, scale(norm(normal), depth)),
-              ];
+      }
+      out.push(centroid(poly));
+      return out;
+    };
+    const blockedSample = (p: Vec) => {
+      if (!inParent(p)) return true;
+      const ll = toLatLng(frame, p);
+      return reservationLL.some((r) => pointInPolygon(ll, r));
+    };
+    const clearEnough = (poly: Vec[]) => {
+      const samples = samplePoly(poly);
+      if (samples.length < 3) return false;
+      let bad = 0;
+      for (const s of samples) if (blockedSample(s)) bad++;
+      return bad / samples.length <= 0.14;
+    };
+    const curbGap = halfRow + 2.2;
+    const slotsBetween = (lines: number[], lo: number, hi: number) => {
+      const sorted = [...lines].sort((a, b) => a - b);
+      const slots: [number, number][] = [];
+      let cursor = lo;
+      for (const line of sorted) {
+        const before = line - curbGap;
+        if (before - cursor > 16) slots.push([cursor, before]);
+        cursor = line + curbGap;
+      }
+      if (hi - cursor > 16) slots.push([cursor, hi]);
+      return slots;
+    };
+    const splitDeep = (slots: [number, number][]) => {
+      const out: [number, number][] = [];
+      for (const [a, b] of slots) {
+        if (b - a > lotDepthM * 1.35) {
+          const mid = (a + b) / 2;
+          out.push([a, mid], [mid, b]);
+        } else out.push([a, b]);
+      }
+      return out;
+    };
+    const vSlots = splitDeep(slotsBetween(streetV, minV, maxV));
+    const uSlots = slotsBetween(streetU, minU, maxU);
+    const nearBulb = (p: Vec) =>
+      realBulbs.some((b) => len(sub(p, b.center)) < b.radius + 5);
+    const openRuns = (ua: number, ub: number, va: number, vb: number) => {
+      const mid = (va + vb) / 2;
+      const step = 10;
+      const runs: [number, number][] = [];
+      let start: number | null = null;
+      for (let uu = ua; uu <= ub + 0.1; uu += step) {
+        const ok = !blockedSample(uvAt(Math.min(uu, ub), mid));
+        if (ok && start == null) start = uu;
+        if (!ok && start != null) {
+          runs.push([start, uu - step]);
+          start = null;
+        }
+      }
+      if (start != null) runs.push([start, ub]);
+      return runs.filter(([a, b]) => b - a > 16);
+    };
+    for (const [v0, v1] of vSlots) {
+      for (const [u0, u1] of uSlots) {
+        if (resLots.length >= maxLots) break;
+        const pieces = openRuns(u0, u1, v0, v1);
+        const ranges = pieces.length ? pieces : ([[u0, u1]] as [number, number][]);
+        for (const [ua, ub] of ranges) {
+        if (resLots.length >= maxLots) break;
+        const alongU = ub - ua >= (v1 - v0) * 0.85;
+        const span0 = alongU ? ua : v0;
+        const span1 = alongU ? ub : v1;
+        let t = span0;
+        let guard = 0;
+        while (t < span1 - 10 && resLots.length < maxLots && guard++ < 80) {
+          let t1 = Math.min(span1, t + frontageM);
+          if (span1 - t1 < frontageM * 0.4) t1 = span1;
+          const box = alongU ? uvBox(t, t1, v0, v1) : uvBox(ua, ub, t, t1);
+          const prev = t;
+          t = t1;
+          if (t <= prev + 0.5) break;
+          for (const raw of clipBox(box)) {
+            if (resLots.length >= maxLots) break;
+            let poly = raw;
+            if (!clearEnough(poly)) {
+              const open = samplePoly(poly).filter((s) => !blockedSample(s));
+              if (open.length < 4) continue;
+              let a = Infinity;
+              let b = -Infinity;
+              let c = Infinity;
+              let d = -Infinity;
+              for (const s of open) {
+                const su = puOf(s);
+                const sv = pvOf(s);
+                if (su < a) a = su;
+                if (su > b) b = su;
+                if (sv < c) c = sv;
+                if (sv > d) d = sv;
+              }
+              if (b - a < 14 || d - c < 14) continue;
+              const again = clipBox(uvBox(a + 1.2, b - 1.2, c + 1.2, d - 1.2));
+              const next = again.sort(
+                (p, q) => Math.abs(ringArea(q)) - Math.abs(ringArea(p)),
+              )[0];
+              if (!next || !clearEnough(next)) continue;
+              poly = next;
             }
-          } else {
-            corners = [
-              curb0,
-              curb1,
-              add(curb1, scale(norm(normal), depth)),
-              add(curb0, scale(norm(normal), depth)),
-            ];
+            const shrunk = insetTowardCentroid(poly, 0.85);
+            if (shrunk.length < 3) continue;
+            if (nearBulb(centroid(shrunk))) continue;
+            if (!lotOk(shrunk)) continue;
+            acceptLot(shrunk);
           }
-          if (!lotOk(corners)) continue;
-          acceptLot(corners);
         }
-        cursor += frontageM + (priorities.moreLots ? 1.5 : 3);
+        }
       }
     }
   }
@@ -1946,14 +2060,25 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     }
   }
 
+  resLots.sort((a, b) => {
+    const ca = centroid(a.ring.map((p) => toLocal(frame, p)));
+    const cb = centroid(b.ring.map((p) => toLocal(frame, p)));
+    const north = dot(sub(cb, origin), v) - dot(sub(ca, origin), v);
+    if (Math.abs(north) > 8) return -north;
+    return dot(sub(ca, origin), u) - dot(sub(cb, origin), u);
+  });
   let rN = 0;
+  const seenLotIds = new Set<string>();
   for (const lot of resLots) {
     rN += 1;
+    const id = `R${rN}`;
+    if (seenLotIds.has(id)) continue;
+    seenLotIds.add(id);
     features.push(
       polyFeature(lot.ring, {
         kind: "residential_lot",
-        id: `R${rN}`,
-        label: `R${rN} · ${lot.acres.toFixed(2)} ac`,
+        id,
+        label: `${id} · ${lot.acres.toFixed(2)} ac`,
         acres: Number(lot.acres.toFixed(4)),
         honesty: "Calculated",
         altId,
@@ -2060,8 +2185,8 @@ function unionExteriorLocal(rings: LayoutRingSet, frame: LocalFrame): Vec[][] {
     while (e && !used.has(e) && guard++ < 10000) {
       used.add(e);
       ring.push(e.a);
-      const nexts = from.get(qkey(e.b.x, e.b.y)) ?? [];
-      e = nexts.find((n) => !used.has(n));
+      const nexts: E[] = from.get(qkey(e.b.x, e.b.y)) ?? [];
+      e = nexts.find((n: E) => !used.has(n));
     }
     if (ring.length < 3) continue;
     // Drop colinear midpoints so a straight frontage is one edge.
@@ -2080,6 +2205,72 @@ function unionExteriorLocal(rings: LayoutRingSet, frame: LocalFrame): Vec[][] {
     if (merged.length >= 3) loops.push(merged);
   }
   return loops;
+}
+
+function cross2(a: Vec, b: Vec): number {
+  return a.x * b.y - a.y * b.x;
+}
+
+function ringArea(ring: Vec[]): number {
+  let a = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i]!;
+    const q = ring[(i + 1) % ring.length]!;
+    a += p.x * q.y - q.x * p.y;
+  }
+  return a / 2;
+}
+
+function asCcw(ring: Vec[]): Vec[] {
+  return ringArea(ring) < 0 ? ring.slice().reverse() : ring.slice();
+}
+
+/** Convex clip, subject may be concave. Clip ring is made CCW. */
+function clipToConvex(subject: Vec[], clipIn: Vec[]): Vec[] {
+  const clip = asCcw(clipIn);
+  let output = subject.slice();
+  if (output.length < 3 || clip.length < 3) return [];
+  const segHit = (a: Vec, b: Vec, s: Vec, e: Vec): Vec => {
+    const d1 = sub(b, a);
+    const d2 = sub(e, s);
+    const den = cross2(d1, d2);
+    if (Math.abs(den) < 1e-9) return e;
+    const t = cross2(sub(s, a), d2) / den;
+    return add(a, scale(d1, t));
+  };
+  for (let i = 0; i < clip.length; i++) {
+    const a = clip[i]!;
+    const b = clip[(i + 1) % clip.length]!;
+    const input = output;
+    output = [];
+    if (!input.length) break;
+    for (let j = 0; j < input.length; j++) {
+      const s = input[j]!;
+      const e = input[(j + 1) % input.length]!;
+      const sIn = cross2(sub(b, a), sub(s, a)) >= -1e-6;
+      const eIn = cross2(sub(b, a), sub(e, a)) >= -1e-6;
+      if (sIn && eIn) output.push(e);
+      else if (sIn && !eIn) output.push(segHit(a, b, s, e));
+      else if (!sIn && eIn) {
+        output.push(segHit(a, b, s, e));
+        output.push(e);
+      }
+    }
+  }
+  return output.filter((p, i, arr) => {
+    const q = arr[(i + 1) % arr.length]!;
+    return len(sub(p, q)) > 0.05;
+  });
+}
+
+function insetTowardCentroid(poly: Vec[], dist: number): Vec[] {
+  const c = centroid(poly);
+  return poly.map((p) => {
+    const d = sub(c, p);
+    const L = len(d);
+    if (L < dist * 1.8) return lerp(p, c, 0.2);
+    return add(p, scale(d, dist / L));
+  });
 }
 
 function pointInPolyLocal(p: Vec, ring: Vec[]): boolean {
