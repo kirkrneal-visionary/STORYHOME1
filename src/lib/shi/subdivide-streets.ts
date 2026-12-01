@@ -1217,13 +1217,13 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     return distToOtherRoads(p, self) < 20;
   };
 
-  // Steep ground and drainage turn the streets. One street runs along each
-  // edge of the reserved ground and later stops in a bulb. No parallel grid
-  // and no cross street through the lots. Nothing is drawn through the reserved ground.
+  // Steep ground and drainage bend the streets. The centerline sits between
+  // the reserved edge and the parcel edge, so a wider ravine or a boundary
+  // notch moves the road. Smoothing turns those shifts into a curve. The
+  // road stays out of the green except where a later bulb stem stops.
   if (reservationLL.length > 0) {
     const lotD = Math.max(40, Math.min(68, depthTarget * 0.62));
     lotDepthM = lotD;
-    const offset = lotD + halfRow;
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -1267,36 +1267,62 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     }
     for (const hit of colHit) if (hit) colsUsed++;
     const verticalBar = rowsUsed >= colsUsed;
-    type Side = { line: Vec[]; outward: Vec };
-    const sides: Side[] = [];
-    const pushRun = (raw: Vec[], outward: Vec) => {
-      if (raw.length < 2) return;
-      const simp: Vec[] = [raw[0]!];
-      for (let i = 1; i < raw.length; i++) {
-        const prev = simp[simp.length - 1]!;
-        if (len(sub(raw[i]!, prev)) >= step * 0.8) simp.push(raw[i]!);
+    const emitSmooth = (raw: Vec[]) => {
+      const cleaned: Vec[] = [];
+      for (const p of raw) {
+        const prev = cleaned[cleaned.length - 1];
+        if (!prev || len(sub(p, prev)) >= 6) cleaned.push(p);
       }
-      if (simp.length < 2) return;
-      const run: Vec[] = [];
+      if (cleaned.length < 2) return;
+      let cur = cleaned;
+      if (cur.length >= 3) {
+        for (let pass = 0; pass < 3; pass++) {
+          const next: Vec[] = [cur[0]!];
+          for (let i = 0; i < cur.length - 1; i++) {
+            const a = cur[i]!;
+            const b = cur[i + 1]!;
+            next.push(lerp(a, b, 0.28), lerp(a, b, 0.72));
+          }
+          next.push(cur[cur.length - 1]!);
+          cur = next;
+        }
+      }
+      let run: Vec[] = [];
       const flush = () => {
-        if (polylineLength(run) > 40) sides.push({ line: run.slice(), outward });
-        run.length = 0;
+        if (polylineLength(run) > 48) pushRoad(run.slice());
+        run = [];
       };
-      for (const p of simp) {
-        if (buildable(p) && inParent(p)) run.push(p);
-        else flush();
+      let walked = 0;
+      let prev: Vec | null = null;
+      for (const p of cur) {
+        if (prev) walked += len(sub(p, prev));
+        prev = p;
+        if (walked < 11 && p !== cur[cur.length - 1]) continue;
+        walked = 0;
+        if (!buildable(p) || !inParent(p)) {
+          flush();
+          continue;
+        }
+        if (run.length && len(sub(p, run[run.length - 1]!)) > 26) flush();
+        run.push(p);
       }
       flush();
     };
+    const scanBound = (originP: Vec, dir: Vec): number | null => {
+      let last: number | null = null;
+      for (let i = 1; i <= 80; i++) {
+        const p = add(originP, scale(dir, i * step));
+        if (!inParent(p) || !buildable(p)) {
+          if (i > 3) break;
+          continue;
+        }
+        last = i * step;
+      }
+      return last;
+    };
+    type Slice = { edge: number; bound: number; at: number };
+    const slices: Slice[] = [];
     if (verticalBar) {
-      let left: Vec[] = [];
-      let right: Vec[] = [];
-      const flush = () => {
-        pushRun(left, { x: -1, y: 0 });
-        pushRun(right, { x: 1, y: 0 });
-        left = [];
-        right = [];
-      };
       for (let r = 0; r < rows; r++) {
         let c0 = -1;
         let c1 = -1;
@@ -1305,24 +1331,16 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           if (c0 < 0) c0 = c;
           c1 = c;
         }
-        if (c0 < 0) {
-          flush();
-          continue;
-        }
+        if (c0 < 0) continue;
         const y = maxY - (r + 0.5) * step;
-        left.push({ x: minX + c0 * step - offset, y });
-        right.push({ x: minX + (c1 + 1) * step + offset, y });
+        const leftEdge = minX + c0 * step;
+        const rightEdge = minX + (c1 + 1) * step;
+        const leftGap = scanBound({ x: leftEdge, y }, { x: -1, y: 0 });
+        const rightGap = scanBound({ x: rightEdge, y }, { x: 1, y: 0 });
+        if (leftGap != null) slices.push({ edge: leftEdge, bound: leftEdge - leftGap, at: y });
+        if (rightGap != null) slices.push({ edge: rightEdge, bound: rightEdge + rightGap, at: y });
       }
-      flush();
     } else {
-      let top: Vec[] = [];
-      let bot: Vec[] = [];
-      const flush = () => {
-        pushRun(top, { x: 0, y: 1 });
-        pushRun(bot, { x: 0, y: -1 });
-        top = [];
-        bot = [];
-      };
       for (let c = 0; c < cols; c++) {
         let r0 = -1;
         let r1 = -1;
@@ -1331,19 +1349,118 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           if (r0 < 0) r0 = r;
           r1 = r;
         }
-        if (r0 < 0) {
-          flush();
-          continue;
-        }
+        if (r0 < 0) continue;
         const x = minX + (c + 0.5) * step;
-        top.push({ x, y: maxY - r0 * step + offset });
-        bot.push({ x, y: maxY - (r1 + 1) * step - offset });
+        const topEdge = maxY - r0 * step;
+        const botEdge = maxY - (r1 + 1) * step;
+        const topGap = scanBound({ x, y: topEdge }, { x: 0, y: 1 });
+        const botGap = scanBound({ x, y: botEdge }, { x: 0, y: -1 });
+        if (topGap != null) slices.push({ edge: topEdge, bound: topEdge + topGap, at: x });
+        if (botGap != null) slices.push({ edge: botEdge, bound: botEdge - botGap, at: x });
       }
-      flush();
     }
-    for (const side of sides) pushRoad(side.line);
-    // One link from the entrance to the nearest edge street. It stops at
-    // that street. It does not cross the green or cut through a lot row.
+    const sideKey = (s: Slice) => (s.bound < s.edge ? "a" : "b") + (verticalBar ? "v" : "h");
+    const groups = new Map<string, Slice[]>();
+    for (const s of slices) {
+      const k = sideKey(s);
+      const arr = groups.get(k) ?? [];
+      arr.push(s);
+      groups.set(k, arr);
+    }
+    const placeChain = (group: Slice[], fromEdge: (s: Slice) => number | null): Vec[] => {
+      const ordered = group.slice().sort((a, b) => a.at - b.at);
+      const raw: Vec[] = [];
+      for (const s of ordered) {
+        const coord = fromEdge(s);
+        if (coord == null) continue;
+        const p = verticalBar ? { x: coord, y: s.at } : { x: s.at, y: coord };
+        if (buildable(p) && inParent(p)) raw.push(p);
+      }
+      const win = 5;
+      const smoothed: Vec[] = [];
+      for (let i = 0; i < raw.length; i++) {
+        let sum = 0;
+        let n = 0;
+        for (let k = -win; k <= win; k++) {
+          const j = i + k;
+          if (j < 0 || j >= raw.length) continue;
+          sum += verticalBar ? raw[j]!.x : raw[j]!.y;
+          n++;
+        }
+        const c = sum / Math.max(1, n);
+        const at = verticalBar ? raw[i]!.y : raw[i]!.x;
+        const p = verticalBar ? { x: c, y: at } : { x: at, y: c };
+        if (buildable(p) && inParent(p)) smoothed.push(p);
+      }
+      const before = roads.length;
+      emitSmooth(smoothed);
+      const tips: Vec[] = [];
+      for (let i = before; i < roads.length; i++) {
+        const cl = roads[i]!;
+        if (polylineLength(cl) > 90) tips.push(cl[0]!, cl[cl.length - 1]!);
+      }
+      return tips;
+    };
+    const innerTips: Vec[] = [];
+    for (const group of groups.values()) {
+      innerTips.push(
+        ...placeChain(group, (s) => {
+          const gap = Math.abs(s.bound - s.edge);
+          if (gap < halfRow + 36) return null;
+          const want = Math.max(halfRow + 28, Math.min(lotD * 0.95, gap * 0.42));
+          if (want > gap - (halfRow + 16)) return null;
+          const sign = s.bound < s.edge ? -1 : 1;
+          return s.edge + sign * want;
+        }),
+      );
+      placeChain(group, (s) => {
+        const gap = Math.abs(s.bound - s.edge);
+        if (gap < 160 || gap > 340) return null;
+        const sign = s.bound < s.edge ? -1 : 1;
+        const inner =
+          s.edge + sign * Math.max(halfRow + 28, Math.min(lotD * 0.95, gap * 0.42));
+        const outer = s.bound - sign * (halfRow + 30);
+        if (Math.abs(outer - inner) < lotD * 0.9) return null;
+        return outer;
+      });
+    }
+    // Curve across the open end of the ravine, joining the two inner streets.
+    const rankedTips = innerTips
+      .slice()
+      .sort((a, b) => (verticalBar ? b.y - a.y : b.x - a.x));
+    const tipA = rankedTips[0];
+    const tipB = rankedTips[1];
+    if (
+      tipA &&
+      tipB &&
+      Math.abs((verticalBar ? tipA.y - tipB.y : tipA.x - tipB.x)) < 100 &&
+      len(sub(tipA, tipB)) > 40 &&
+      len(sub(tipA, tipB)) < 260
+    ) {
+      const mid = lerp(tipA, tipB, 0.5);
+      const outward = verticalBar ? { x: 0, y: tipA.y >= tipB.y ? 1 : -1 } : { x: 1, y: 0 };
+      let bulge: Vec | null = null;
+      for (const dist of [36, 52]) {
+        const trial = add(mid, scale(outward, dist));
+        if (buildable(trial) && inParent(trial)) {
+          bulge = trial;
+          break;
+        }
+        const back = add(mid, scale(outward, -dist));
+        if (buildable(back) && inParent(back)) {
+          bulge = back;
+          break;
+        }
+      }
+      if (bulge) {
+        const raw: Vec[] = [];
+        for (let t = 0; t <= 1.001; t += 0.08) {
+          const ab = lerp(tipA, tipB, t);
+          raw.push(add(ab, scale(sub(bulge, mid), Math.sin(t * Math.PI))));
+        }
+        emitSmooth(raw);
+      }
+    }
     let linkTo: Vec | null = null;
     let linkD = Infinity;
     for (const cl of roads) {
@@ -1556,7 +1673,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           }
           // A free end at the property line stays a through-street stop.
           // A free end at steep ground or drainage becomes a cul-de-sac.
-          if (reservedAhead) capFreeEnd(cl, end);
+          if (reservedAhead && reservationLL.length === 0) capFreeEnd(cl, end);
         }
       }
     }
@@ -1596,7 +1713,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     if (
       !endpointJoined(cl[0]!, cl) &&
       polylineLength(cl) >= Math.max(52, frontageM * 1.5) &&
-      reservedAheadOf(cl[0]!, cl[1]!)
+      reservedAheadOf(cl[0]!, cl[1]!) &&
+      reservationLL.length === 0
     ) {
       const already = bulbs.some((b) => len(sub(b.center, cl[0]!)) < 8);
       if (!already) capFreeEnd(cl, 0);
@@ -1605,36 +1723,117 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     if (
       !endpointJoined(last, cl) &&
       polylineLength(cl) >= Math.max(52, frontageM * 1.5) &&
-      reservedAheadOf(last, cl[cl.length - 2]!)
+      reservedAheadOf(last, cl[cl.length - 2]!) &&
+      reservationLL.length === 0
     ) {
       const already = bulbs.some((b) => len(sub(b.center, last)) < 8);
       if (!already) capFreeEnd(cl, 1);
     }
   }
 
-  // Two bulbs, on the centerline, at the free end of each edge street.
-  // A sideways kick put the pavement through the wedge lots, so the bulb
-  // stays on the street.
+  // Seat each bulb where a ring of lots fits, then stop the street in that circle.
   if (reservationLL.length) {
     bulbs.length = 0;
-    const ranked = roads
-      .filter((cl) => polylineLength(cl) >= 80)
-      .sort((a, b) => polylineLength(b) - polylineLength(a));
+    const ringRoom = (center: Vec): number => {
+      let outside = 0;
+      let room = 0;
+      for (let k = 0; k < 12; k++) {
+        const ang = (k / 12) * Math.PI * 2;
+        const rim = {
+          x: center.x + Math.cos(ang) * bulbR,
+          y: center.y + Math.sin(ang) * bulbR,
+        };
+        const lot = {
+          x: center.x + Math.cos(ang) * (bulbR + 36),
+          y: center.y + Math.sin(ang) * (bulbR + 36),
+        };
+        if (!buildable(rim) || !inParent(rim)) outside++;
+        if (
+          buildable(lot) &&
+          inParent(lot) &&
+          distToOtherRoads(lot, null) > halfRow + 4
+        ) {
+          room++;
+        }
+      }
+      return outside <= 4 ? room : 0;
+    };
+    const trimEnd = (cl: Vec[], end: 0 | 1, back: number, center: Vec) => {
+      const total = polylineLength(cl);
+      if (end === 1) {
+        const keep = Math.max(20, total - back);
+        const pts: Vec[] = [cl[0]!];
+        let acc = 0;
+        for (let i = 1; i < cl.length; i++) {
+          const seg = len(sub(cl[i]!, cl[i - 1]!));
+          if (acc + seg >= keep) {
+            const t = seg < 1e-6 ? 0 : (keep - acc) / seg;
+            pts.push(lerp(cl[i - 1]!, cl[i]!, Math.max(0, Math.min(1, t))));
+            break;
+          }
+          acc += seg;
+          pts.push(cl[i]!);
+        }
+        pts.push(center);
+        cl.length = 0;
+        cl.push(...pts);
+        return;
+      }
+      const drop = Math.min(Math.max(0, total - 20), back);
+      const pts: Vec[] = [];
+      let acc = 0;
+      let started = false;
+      for (let i = 1; i < cl.length; i++) {
+        const seg = len(sub(cl[i]!, cl[i - 1]!));
+        if (!started) {
+          if (acc + seg >= drop) {
+            const t = seg < 1e-6 ? 1 : (drop - acc) / seg;
+            pts.push(lerp(cl[i - 1]!, cl[i]!, Math.max(0, Math.min(1, t))));
+            started = true;
+          }
+          acc += seg;
+          if (!started) continue;
+        }
+        pts.push(cl[i]!);
+      }
+      if (!pts.length) pts.push(cl[cl.length - 1]!);
+      cl.length = 0;
+      cl.push(center, ...pts);
+    };
+    type Seat = { cl: Vec[]; end: 0 | 1; back: number; center: Vec; score: number };
+    const seats: Seat[] = [];
+    for (const cl of roads) {
+      if (polylineLength(cl) < 70 || cl.length < 2) continue;
+      for (const end of [0, 1] as const) {
+        if (endpointJoined(cl[end]!, cl)) continue;
+        const total = polylineLength(cl);
+        for (const back of [18, 36, 54, 78]) {
+          if (back > total - 24) continue;
+          const station = end === 1 ? total - back : back;
+          const at = pointAlong(cl, station);
+          if (!at) continue;
+          const nrm = perp(at.along);
+          for (const kick of [0, 10]) {
+            for (const side of [1, -1] as const) {
+              const center = add(at.p, scale(nrm, side * kick));
+              const score = ringRoom(center);
+              if (score >= 6) seats.push({ cl, end, back, center, score });
+            }
+          }
+        }
+      }
+    }
+    seats.sort((a, b) => b.score - a.score);
+    const used: Vec[] = [];
     let made = 0;
-    for (const cl of ranked) {
-      if (made >= 2) break;
-      if (cl.length < 2) continue;
-      const ends: Array<0 | 1> = [0, 1];
-      const free = ends.filter((e) => !endpointJoined(cl[e]!, cl));
-      if (!free.length) continue;
-      free.sort((a, b) => {
-        const pa = cl[a === 0 ? 0 : cl.length - 1]!;
-        const pb = cl[b === 0 ? 0 : cl.length - 1]!;
-        return len(sub(pb, entrance)) - len(sub(pa, entrance));
-      });
-      const before = bulbs.length;
-      capFreeEnd(cl, free[0]!);
-      if (bulbs.length > before) made += 1;
+    for (const seat of seats) {
+      if (made >= 3) break;
+      if (used.some((p) => len(sub(p, seat.center)) < 70)) continue;
+      if (!roads.includes(seat.cl)) continue;
+      trimEnd(seat.cl, seat.end, seat.back, seat.center);
+      bulbs.push({ center: seat.center, radius: bulbR });
+      used.push(seat.center);
+      made += 1;
     }
   }
 
@@ -2232,9 +2431,9 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           }
         }
       }
-      const gap = 0.7;
+      const gap = 0.55;
       const sweep = Math.PI * 2 - gap;
-      const count = 5;
+      const count = 6;
       const inner = bulb.radius + 2.2;
       for (let i = 0; i < count; i++) {
         if (resLots.length >= maxLots) break;
@@ -2243,7 +2442,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         const bis = (a0 + a1) / 2;
         const dir = { x: Math.cos(bis), y: Math.sin(bis) };
         let outer = inner + 24;
-        while (outer < inner + 58) {
+        while (outer < inner + 72) {
           const p = add(bulb.center, scale(dir, outer + 3));
           if (!inParent(p) || !buildable(p)) break;
           let blocking = false;
@@ -2533,7 +2732,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
             const ll = pullRing(poly);
             if (!ll) continue;
             const acres = acresOfRing(ll);
-            if (acres < 0.35) continue;
+            if (acres < 1.2) continue;
             greenAcres += acres;
             const n = features.filter((f) => f.properties.kind === "green").length + 1;
             features.push(
@@ -2776,7 +2975,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           const ll = pullRing(poly);
           if (!ll) continue;
           const acres = acresOfRing(ll);
-          if (acres < 0.35) continue;
+          if (acres < 1.2) continue;
           greenAcres += acres;
           const n = features.filter((f) => f.properties.kind === "green").length + 1;
           features.push(
