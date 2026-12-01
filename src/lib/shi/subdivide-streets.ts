@@ -2729,9 +2729,9 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           }
         }
       }
-      const gap = 0.55;
+      const gap = 0.32;
       const sweep = Math.PI * 2 - gap;
-      const count = 6;
+      const count = 8;
       const inner = bulb.radius + 2.2;
       for (let i = 0; i < count; i++) {
         if (resLots.length >= maxLots) break;
@@ -2739,8 +2739,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         const a1 = stem + gap / 2 + (sweep * (i + 1)) / count;
         const bis = (a0 + a1) / 2;
         const dir = { x: Math.cos(bis), y: Math.sin(bis) };
-        let outer = inner + 24;
-        while (outer < inner + 72) {
+        let outer = inner + 18;
+        while (outer < inner + 46) {
           const p = add(bulb.center, scale(dir, outer + 3));
           if (!inParent(p) || !buildable(p)) break;
           let blocking = false;
@@ -2820,20 +2820,20 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       }
       const around = resLots.filter((lot) => {
         const c = centroid(lot.ring.map((p) => toLocal(frame, p)));
-        return len(sub(c, bulb.center)) < bulb.radius + 78;
+        return len(sub(c, bulb.center)) < bulb.radius + 52;
       }).length;
-      if (around >= 4) continue;
-      const gap2 = 0.46;
+      if (around >= 6) continue;
+      const gap2 = 0.24;
       const sweep2 = Math.PI * 2 - gap2;
-      const count2 = 4;
+      const count2 = 8;
       for (let i = 0; i < count2; i++) {
         if (resLots.length >= maxLots) break;
         const a0 = stem + gap2 / 2 + (sweep2 * i) / count2;
         const a1 = stem + gap2 / 2 + (sweep2 * (i + 1)) / count2;
         const bis = (a0 + a1) / 2;
         const dir = { x: Math.cos(bis), y: Math.sin(bis) };
-        let outer = inner + 28;
-        while (outer < inner + 96) {
+        let outer = inner + 16;
+        while (outer < inner + 40) {
           const p = add(bulb.center, scale(dir, outer + 3));
           if (!inParent(p) || !buildable(p)) break;
           let blocking = false;
@@ -2978,46 +2978,59 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
               if (blocked) break;
               depth += 4;
             }
-            if (depth < 24) {
+            if (depth < 16) {
               cursor = end + 4;
               continue;
             }
-            const quad = [
+            const quadAt = (edge: number): Vec[] => [
               add(a.p, scale(n0, innerOff)),
               add(bpt.p, scale(n1, innerOff)),
-              add(bpt.p, scale(n1, innerOff + depth)),
-              add(a.p, scale(n0, innerOff + depth)),
+              add(bpt.p, scale(n1, edge)),
+              add(a.p, scale(n0, edge)),
             ];
+            const usable = (corners: Vec[]) =>
+              corners.length >= 3 &&
+              Math.abs(ringArea(corners)) / SQ_M_PER_ACRE >= 0.4 &&
+              touchesStreet(corners) &&
+              lotOk(corners);
             let placed = false;
-            const candidates: Vec[][] = [];
-            if (quad.every((p) => inParent(p) && buildable(p))) candidates.push(quad);
-            for (const keep of [0.82, 0.64, 0.48]) {
-              const shrunk = [
-                quad[0]!,
-                quad[1]!,
-                lerp(quad[1]!, quad[2]!, keep),
-                lerp(quad[0]!, quad[3]!, keep),
-              ];
-              if (shrunk.every((p) => inParent(p) && buildable(p))) candidates.push(shrunk);
-            }
-            const loops = [...boundaryLoops].sort(
-              (p, q) => Math.abs(ringArea(q)) - Math.abs(ringArea(p)),
-            );
-            for (const loop of loops) {
-              for (const src of [quad, ...candidates]) {
-                const clipped = clipToConvex(loop, src);
-                if (clipped.length >= 3 && Math.abs(ringArea(clipped)) >= 340) {
-                  candidates.push(clipped);
+            const tryDepths = () => {
+              for (let edge = innerOff + depth; edge >= innerOff + 14; edge -= 4) {
+                const quad = quadAt(edge);
+                if (usable(quad)) return quad;
+                for (const loop of boundaryLoops) {
+                  const clipped = clipToConvex(loop, quad);
+                  if (usable(clipped)) return clipped;
+                }
+              }
+              return null;
+            };
+            let fit = tryDepths();
+            if (!fit && end < total - 8) {
+              const longer = Math.min(total - 2, cursor + frontageM * 2.4);
+              const b2 = pointAlong(cl, longer);
+              if (b2 && clearAt(longer - 1)) {
+                end = longer;
+                const n1b = norm(scale(perp(b2.along), side));
+                const quadAtLong = (edge: number): Vec[] => [
+                  add(a.p, scale(n0, innerOff)),
+                  add(b2.p, scale(n1b, innerOff)),
+                  add(b2.p, scale(n1b, edge)),
+                  add(a.p, scale(n0, edge)),
+                ];
+                for (let edge = innerOff + depth; edge >= innerOff + 14; edge -= 6) {
+                  const quad = quadAtLong(edge);
+                  if (usable(quad)) {
+                    fit = quad;
+                    break;
+                  }
                 }
               }
             }
-            for (const cand of candidates) {
+            if (fit) {
               const before = resLots.length;
-              tryLot(cand);
-              if (resLots.length > before) {
-                placed = true;
-                break;
-              }
+              tryLot(fit);
+              placed = resLots.length > before;
             }
             cursor = placed ? end + 0.4 : end + 8;
           }
@@ -3568,6 +3581,106 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
             altId,
           }),
         );
+      }
+    }
+  }
+
+  // The flow mask is a raster rectangle. Draw it as a creek that widens
+  // with the low end of the green, and keep it inside that green.
+  if (shapedGreen) {
+    const greenFeat = features.find(
+      (f) => f.properties.kind === "green" && f.geometry.type === "Polygon",
+    );
+    const drainFeat = features.find(
+      (f) =>
+        f.properties.kind === "drainage_reservation" && f.geometry.type === "Polygon",
+    );
+    if (
+      greenFeat &&
+      drainFeat &&
+      greenFeat.geometry.type === "Polygon" &&
+      drainFeat.geometry.type === "Polygon"
+    ) {
+      const green = greenFeat.geometry.coordinates[0]!.map((c) =>
+        toLocal(frame, { lng: c[0]!, lat: c[1]! }),
+      );
+      const drain = drainFeat.geometry.coordinates[0]!.map((c) =>
+        toLocal(frame, { lng: c[0]!, lat: c[1]! }),
+      );
+      const ySouth = Math.min(...green.map((p) => p.y), ...drain.map((p) => p.y));
+      const yNorth = Math.max(...drain.map((p) => p.y));
+      const span = Math.max(20, yNorth - ySouth);
+      const edgeAt = (y: number) => {
+        let left = Infinity;
+        let right = -Infinity;
+        const n = green.length;
+        for (let i = 0; i < n; i++) {
+          const a = green[i]!;
+          const b = green[(i + 1) % n]!;
+          const dy = b.y - a.y;
+          if (Math.abs(dy) < 1e-6) continue;
+          const t = (y - a.y) / dy;
+          if (t < -0.02 || t > 1.02) continue;
+          const x = a.x + (b.x - a.x) * Math.max(0, Math.min(1, t));
+          if (x < left) left = x;
+          if (x > right) right = x;
+        }
+        if (!Number.isFinite(left) || right - left < 8) return null;
+        return { mid: (left + right) / 2, half: (right - left) / 2 };
+      };
+      const west: Vec[] = [];
+      const east: Vec[] = [];
+      const steps = Math.max(8, Math.round(span / 14));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const y = yNorth - t * span;
+        const edge = edgeAt(y);
+        if (!edge) continue;
+        const frac = 0.26 + 0.52 * t * t;
+        const half = Math.max(12, edge.half * frac);
+        west.push({ x: edge.mid - half, y });
+        east.push({ x: edge.mid + half, y });
+      }
+      if (west.length >= 4) {
+        let ring = [...west, ...east.slice().reverse()];
+        for (let pass = 0; pass < 3; pass++) {
+          const next: Vec[] = [];
+          const n = ring.length;
+          for (let i = 0; i < n; i++) {
+            const a = ring[i]!;
+            const b = ring[(i + 1) % n]!;
+            next.push(lerp(a, b, 0.25), lerp(a, b, 0.75));
+          }
+          ring = next;
+        }
+        const gLL = green.map((p) => toLatLng(frame, p));
+        const mid = centroid(ring);
+        const held = ring.map((start) => {
+          let p = start;
+          for (let n = 0; n < 6; n++) {
+            if (inParent(p) && pointInPolygon(toLatLng(frame, p), gLL)) break;
+            p = lerp(p, mid, 0.28);
+          }
+          return p;
+        });
+        const ll = dedupeRing(held.map((p) => toLatLng(frame, p)));
+        const acres = acresOfRing(ll);
+        if (ll.length >= 4 && acres >= 0.4) {
+          for (let i = features.length - 1; i >= 0; i--) {
+            if (features[i]!.properties.kind === "drainage_reservation") features.splice(i, 1);
+          }
+          features.push(
+            polyFeature(ll, {
+              kind: "drainage_reservation",
+              id: "D1",
+              label: `Potential drainage area · ${acres.toFixed(2)} ac`,
+              acres: Number(acres.toFixed(4)),
+              honesty: "Calculated",
+              altId,
+            }),
+          );
+          drainageAcres = acres;
+        }
       }
     }
   }
