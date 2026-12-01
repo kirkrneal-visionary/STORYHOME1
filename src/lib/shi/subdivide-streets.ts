@@ -1480,6 +1480,83 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         if (fromGate && reachesRoad) pushRoad(seg);
       }
     }
+    const fullPeak = (cl: Vec[]) => {
+      const a = cl[0]!;
+      const b = cl[cl.length - 1]!;
+      const side = perp(norm(sub(b, a)));
+      let peak = 0;
+      for (const p of cl) {
+        const d = Math.abs(dot(sub(p, a), side));
+        if (d > peak) peak = d;
+      }
+      return peak;
+    };
+    for (const cl of roads) {
+      if (polylineLength(cl) < 120 || cl.length < 4 || fullPeak(cl) > 10) continue;
+      const vertical =
+        Math.abs(cl[cl.length - 1]!.y - cl[0]!.y) >=
+        Math.abs(cl[cl.length - 1]!.x - cl[0]!.x);
+      const axis = (p: Vec) => (vertical ? p.y : p.x);
+      const cross = (p: Vec) => (vertical ? p.x : p.y);
+      const mid = cl[Math.floor(cl.length / 2)]!;
+      let donor: Vec[] | null = null;
+      let best = Infinity;
+      for (const other of roads) {
+        if (other === cl || polylineLength(other) < 70 || fullPeak(other) < 12) continue;
+        const om = other[Math.floor(other.length / 2)]!;
+        const dist = Math.abs(cross(mid) - cross(om));
+        if (dist < 36 || dist > 190 || dist >= best) continue;
+        best = dist;
+        donor = other;
+      }
+      if (!donor) continue;
+      const samples = donor.slice().sort((p, q) => axis(p) - axis(q));
+      const at = (t: number): number | null => {
+        const first = samples[0]!;
+        const last = samples[samples.length - 1]!;
+        if (t < Math.min(axis(first), axis(last)) - 20) return null;
+        if (t > Math.max(axis(first), axis(last)) + 20) return null;
+        let prev = first;
+        for (const p of samples) {
+          const ap = axis(prev);
+          const aq = axis(p);
+          if (ap !== aq && (ap - t) * (aq - t) <= 0) {
+            const u = (t - ap) / (aq - ap);
+            return cross(prev) + (cross(p) - cross(prev)) * u;
+          }
+          prev = p;
+        }
+        let nearest = first;
+        let nd = Infinity;
+        for (const p of samples) {
+          const d = Math.abs(axis(p) - t);
+          if (d < nd) {
+            nd = d;
+            nearest = p;
+          }
+        }
+        return nd < 36 ? cross(nearest) : null;
+      };
+      const c0 = at(axis(cl[0]!));
+      const c1 = at(axis(cl[cl.length - 1]!));
+      if (c0 == null || c1 == null) continue;
+      const off = ((cross(cl[0]!) - c0) + (cross(cl[cl.length - 1]!) - c1)) / 2;
+      for (let i = 1; i < cl.length - 1; i++) {
+        const base = at(axis(cl[i]!));
+        if (base == null) continue;
+        const target = base + off;
+        const moved = vertical
+          ? { x: target, y: cl[i]!.y }
+          : { x: cl[i]!.x, y: target };
+        if (
+          buildable(moved) &&
+          inParent(moved) &&
+          distToOtherRoads(moved, cl) > halfRow + 6
+        ) {
+          cl[i] = moved;
+        }
+      }
+    }
   }
 
   // Snap near misses so a cross street actually meets its connector.
@@ -3017,6 +3094,184 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         altId,
       }),
     );
+  }
+
+  if (reservationLL.length > 0) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const loop of boundaryLoops) {
+      for (const p of loop) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y);
+        maxY = Math.max(maxY, p.y);
+      }
+    }
+    const step = 12;
+    const cols = Math.max(1, Math.ceil((maxX - minX) / step));
+    const rows = Math.max(1, Math.ceil((maxY - minY) / step));
+    const mask: boolean[][] = Array.from({ length: rows }, () => Array(cols).fill(false));
+    const core: boolean[][] = Array.from({ length: rows }, () => Array(cols).fill(false));
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const p = { x: minX + (col + 0.5) * step, y: maxY - (row + 0.5) * step };
+        if (!inParent(p)) continue;
+        const ll = toLatLng(frame, p);
+        const nearLot = resLots.some((lot) => pointInPolygon(ll, lot.ring));
+        if (nearLot) continue;
+        const inCore = reservationLL.some((r) => pointInPolygon(ll, r));
+        if (inCore) {
+          mask[row]![col] = true;
+          core[row]![col] = true;
+        }
+      }
+    }
+    for (let grow = 0; grow < 1; grow++) {
+      for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < cols; col++) {
+          if (core[row]![col]) continue;
+          let touch = false;
+          for (const [dr, dc] of [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ] as const) {
+            const rr = row + dr;
+            const cc = col + dc;
+            if (rr >= 0 && cc >= 0 && rr < rows && cc < cols && core[rr]![cc]) touch = true;
+          }
+          if (!touch) continue;
+          const p = { x: minX + (col + 0.5) * step, y: maxY - (row + 0.5) * step };
+          const ll = toLatLng(frame, p);
+          if (!inParent(p) || resLots.some((lot) => pointInPolygon(ll, lot.ring))) continue;
+          mask[row]![col] = true;
+        }
+      }
+    }
+    const keep: boolean[][] = Array.from({ length: rows }, () => Array(cols).fill(false));
+    const stack: Array<[number, number]> = [];
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        if (core[row]![col]) stack.push([row, col]);
+      }
+    }
+    while (stack.length) {
+      const cur = stack.pop()!;
+      const row = cur[0];
+      const col = cur[1];
+      if (keep[row]![col] || !mask[row]![col]) continue;
+      keep[row]![col] = true;
+      for (const [dr, dc] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const rr = row + dr;
+        const cc = col + dc;
+        if (rr >= 0 && cc >= 0 && rr < rows && cc < cols) stack.push([rr, cc]);
+      }
+    }
+    const traced = maskToRings(keep, cols, rows, (col, row, cx, cy) => ({
+      x: minX + (col + cx) * step,
+      y: maxY - (row + cy) * step,
+    }));
+    let best: Vec[] | null = null;
+    let bestA = 0;
+    for (const ring of traced) {
+      const a = Math.abs(ringArea(ring));
+      if (a > bestA) {
+        bestA = a;
+        best = ring;
+      }
+    }
+    if (best && best.length >= 8) {
+      let ring = best;
+      if (len(sub(ring[0]!, ring[ring.length - 1]!)) < 0.05) ring = ring.slice(0, -1);
+      for (let pass = 0; pass < 5; pass++) {
+        const next: Vec[] = [];
+        const n = ring.length;
+        for (let i = 0; i < n; i++) {
+          const a = ring[i]!;
+          const b = ring[(i + 1) % n]!;
+          next.push(lerp(a, b, 0.22), lerp(a, b, 0.78));
+        }
+        ring = next;
+      }
+      const sparse: Vec[] = [];
+      let walked = 99;
+      for (const p of ring) {
+        const prev = sparse[sparse.length - 1];
+        walked = prev ? walked + len(sub(p, prev)) : 99;
+        if (!prev || walked >= 18) {
+          sparse.push(p);
+          walked = 0;
+        }
+      }
+      if (sparse.length >= 8) ring = sparse;
+      let sx = 0;
+      let sy = 0;
+      for (const p of ring) {
+        sx += p.x;
+        sy += p.y;
+      }
+      const mid = { x: sx / ring.length, y: sy / ring.length };
+      const cleared = ring.map((start) => {
+        let p = start;
+        for (let n = 0; n < 8; n++) {
+          const ll = toLatLng(frame, p);
+          const inLot = resLots.some((lot) => pointInPolygon(ll, lot.ring));
+          const inRoad = distToOtherRoads(p, null) < halfRow - 1;
+          if (inParent(p) && !inLot && !inRoad) break;
+          p = lerp(p, mid, 0.2);
+        }
+        return p;
+      });
+      for (let pass = 0; pass < 3; pass++) {
+        const ringLL = cleared.map((p) => toLatLng(frame, p));
+        for (const lot of resLots) {
+          const stepN = Math.max(1, Math.floor(lot.ring.length / 6));
+          for (let i = 0; i < lot.ring.length; i += stepN) {
+            const sample = lot.ring[i]!;
+            if (!pointInPolygon(sample, ringLL)) continue;
+            const at = toLocal(frame, sample);
+            let nearest = 0;
+            let bestD = Infinity;
+            for (let k = 0; k < cleared.length; k++) {
+              const d = len(sub(cleared[k]!, at));
+              if (d < bestD) {
+                bestD = d;
+                nearest = k;
+              }
+            }
+            for (const k of [nearest, (nearest + 1) % cleared.length, (nearest + cleared.length - 1) % cleared.length]) {
+              cleared[k] = lerp(cleared[k]!, mid, 0.22);
+            }
+          }
+        }
+      }
+      const ll = dedupeRing(cleared.map((p) => toLatLng(frame, p)));
+      const acres = acresOfRing(ll);
+      if (ll.length >= 4 && acres >= 1) {
+        for (let i = features.length - 1; i >= 0; i--) {
+          if (features[i]!.properties.kind === "green") features.splice(i, 1);
+        }
+        greenAcres = acres;
+        features.push(
+          polyFeature(ll, {
+            kind: "green",
+            id: "G1",
+            label: `Steep ground · ${acres.toFixed(2)} ac`,
+            acres: Number(acres.toFixed(4)),
+            honesty: "Calculated",
+            altId,
+          }),
+        );
+      }
+    }
   }
 
   if (realBulbs.length) {
