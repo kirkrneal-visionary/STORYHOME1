@@ -1,5 +1,5 @@
 /**
- * Subdivide concept bundle — layout_v1 coordinated geometry + hydro honesty.
+ * Subdivide concept bundle — layout_v2 streets, cul-de-sacs, and hydro honesty.
  *
  * Generates editable GeoJSON (roads, lots, green, drainage) inside the parent.
  * Does NOT claim county compliance, legal access, or pond volumes from acreage×slope.
@@ -94,6 +94,20 @@ export type SubdivideConceptFeature = {
   properties: SubdivideConceptFeatureProps;
 };
 
+/**
+ * Bare-earth elevation samples. Row 0 is the north edge.
+ * Summary stats alone are not a grid. Relief exaggeration is not stored here.
+ */
+export type SubdivideElevationGrid = {
+  elevationsM: number[];
+  width: number;
+  height: number;
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+};
+
 export type SubdivideTerrainContext = {
   source: "usgs-3dep";
   honesty: "Calculated";
@@ -105,6 +119,14 @@ export type SubdivideTerrainContext = {
   meanFt: number;
   aspectSummary: string;
   visualExaggerationUsed: false;
+  /** Present only when a real elevation raster was sampled. */
+  grid?: SubdivideElevationGrid | null;
+};
+
+export type SubdivideAdjoiningRoad = {
+  routeId: string;
+  accessClass: "highway" | "local" | "unknown";
+  path: { lng: number; lat: number }[];
 };
 
 export type SubdivideMappedRoad = {
@@ -118,6 +140,8 @@ export type SubdivideRoadsContext = {
   totalApproxFrontageFt: number;
   honesty: "Observed";
   note: string;
+  /** Polylines of adjoining roads, when the map has them. */
+  segments?: SubdivideAdjoiningRoad[];
 };
 
 export type SubdivideHydroSiteInputs = {
@@ -221,6 +245,32 @@ function exteriorRings(geom: SubdivideParcelGeometry): LatLng[][] {
   return out;
 }
 
+function interiorRings(geom: SubdivideParcelGeometry): LatLng[][] {
+  const out: LatLng[][] = [];
+  const polys = geom.type === "Polygon" ? [geom.coordinates] : geom.coordinates;
+  for (const poly of polys) {
+    for (let i = 1; i < poly.length; i++) {
+      const ring = poly[i];
+      if (ring && ring.length >= 4) out.push(ringToLatLng(ring));
+    }
+  }
+  return out;
+}
+
+/** Parent outline only. An interior ring is excluded land, not a road loop. */
+function exteriorGeometry(geom: SubdivideParcelGeometry): SubdivideParcelGeometry {
+  if (geom.type === "Polygon") {
+    const ring = geom.coordinates[0];
+    return ring ? { type: "Polygon", coordinates: [ring] } : geom;
+  }
+  return {
+    type: "MultiPolygon",
+    coordinates: geom.coordinates
+      .filter((poly) => poly[0] && poly[0].length >= 4)
+      .map((poly) => [poly[0]!]),
+  };
+}
+
 function buildParentFeatures(
   parcels: SubdivideConceptParcelInput[],
   altId: string,
@@ -229,7 +279,7 @@ function buildParentFeatures(
 ): SubdivideConceptFeature[] {
   return parcels.map((p, idx) => ({
     type: "Feature" as const,
-    geometry: p.geometry,
+    geometry: exteriorGeometry(p.geometry),
     properties: {
       kind: "parent" as const,
       id: `parent-${p.source}-${p.propId}`,
@@ -271,6 +321,7 @@ function buildExplanation(
   terrain: SubdivideTerrainContext | null,
   roads: SubdivideRoadsContext | null,
   hydro: SubdivideHydroResult | null,
+  layoutTerrainAnalyzed: boolean,
 ): string[] {
   const lines: string[] = [];
   lines.push(
@@ -321,16 +372,21 @@ function buildExplanation(
       `NRCS CN runoff depth ${hydro.runoffDepthIn.toFixed(2)} in (CN ${hydro.cn}) — pond volume still Unresolved.`,
     );
   }
-  if (terrain) {
+  if (layoutTerrainAnalyzed) {
     lines.push(
-      `Terrain (3DEP Calculated): mean slope ~${terrain.meanSlopePct.toFixed(1)}%, relief ~${Math.round(terrain.reliefFt)} ft, aspect ${terrain.aspectSummary}. Visual exaggeration not used in math.`,
+      "Elevation grid read before roads. Steep ground is green. Concentrated flow is labeled Potential drainage area. Visual exaggeration does not change the drawing.",
     );
+  } else {
+    lines.push("basic layout without terrain analysis");
+    if (terrain) {
+      lines.push(
+        `3DEP summary (mean slope ~${terrain.meanSlopePct.toFixed(1)}%, relief ~${Math.round(terrain.reliefFt)} ft) was not used to draw streets. Visual exaggeration never enters the math.`,
+      );
+    }
   }
-  if (priorities.followTerrain) {
+  if (priorities.followTerrain && !terrain?.grid) {
     lines.push(
-      terrain
-        ? `Follow-terrain priority nudged the road tip toward the ${terrain.aspectSummary} downhill side.`
-        : "Follow-terrain priority used a downhill proxy (3DEP aspect unavailable).",
+      "Follow terrain was requested, but there is no elevation grid — basic layout without terrain analysis.",
     );
   }
   if (priorities.lessRoad) {
@@ -355,6 +411,7 @@ function buildAlternative(opts: {
   emphasis: string;
   parcels: SubdivideConceptParcelInput[];
   rings: LayoutRingSet;
+  holes: LatLng[][];
   parentAcres: number;
   parentHonesty: SubdivideHonestyTag;
   lotGoals: SubdivideLotGoals;
@@ -363,6 +420,7 @@ function buildAlternative(opts: {
   priorities: SubdividePriorities;
   rowWidthFt: number;
   site: SubdivideConceptSiteInputs | null;
+  entrance: { lng: number; lat: number } | null;
 }): SubdivideConceptAlternative {
   const {
     id,
@@ -370,6 +428,7 @@ function buildAlternative(opts: {
     emphasis,
     parcels,
     rings,
+    holes,
     parentAcres,
     parentHonesty,
     lotGoals,
@@ -378,6 +437,7 @@ function buildAlternative(opts: {
     priorities,
     rowWidthFt,
     site,
+    entrance,
   } = opts;
 
   const terrain = site?.terrain ?? null;
@@ -409,6 +469,10 @@ function buildAlternative(opts: {
     priorities,
     rowWidthFt,
     terrain,
+    entrancePoint: entrance,
+    adjoiningRoads: roads?.segments,
+    mappedRouteIds: roads?.roads.map((r) => r.routeId),
+    holes,
   });
 
   const assumptions = [...layout.assumptions];
@@ -421,9 +485,13 @@ function buildAlternative(opts: {
       "TxDOT/corridor mapped frontage not loaded — commercial road-class suitability Unresolved.",
     );
   }
-  if (terrain) {
+  if (terrain?.grid && layout.terrainAnalyzed) {
     assumptions.push(
-      "3DEP bare-earth slope/relief/aspect used for planning notes and drainage bias — Mapped elevation, not a survey. Visual exaggeration never enters math.",
+      "3DEP elevation grid used before streets and lots — mapped elevation, not a survey. Visual exaggeration never enters math.",
+    );
+  } else if (terrain) {
+    assumptions.push(
+      "3DEP summary stats are notes only. Without an elevation grid this is a basic layout. Visual exaggeration never enters math.",
     );
     if (terrain.meanSlopePct >= 10) {
       gaps.push(
@@ -501,6 +569,7 @@ function buildAlternative(opts: {
       terrain,
       roads,
       hydro,
+      layout.terrainAnalyzed,
     ),
     gaps,
     assumptions,
@@ -517,6 +586,8 @@ export type GenerateSubdivideConceptsArgs = {
   priorities: SubdividePriorities;
   rowWidthFt?: number;
   site?: SubdivideConceptSiteInputs | null;
+  /** User-moved entrance. Changing it rebuilds internal streets. */
+  entrance?: { lng: number; lat: number } | null;
 };
 
 /**
@@ -547,8 +618,10 @@ export function generateSubdivideConcepts(
   }
 
   const rings: LayoutRingSet = [];
+  const holes: LatLng[][] = [];
   for (const p of args.parcels) {
     rings.push(...exteriorRings(p.geometry));
+    holes.push(...interiorRings(p.geometry));
   }
 
   const rowWidthFt = args.rowWidthFt ?? 60;
@@ -601,6 +674,7 @@ export function generateSubdivideConcepts(
       emphasis: v.emphasis,
       parcels: args.parcels,
       rings,
+      holes,
       parentAcres,
       parentHonesty: args.parentHonesty,
       lotGoals: args.lotGoals,
@@ -609,6 +683,7 @@ export function generateSubdivideConcepts(
       priorities: v.priorities,
       rowWidthFt,
       site: args.site ?? null,
+      entrance: args.entrance ?? null,
     }),
   );
 

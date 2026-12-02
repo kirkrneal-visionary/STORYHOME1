@@ -71,6 +71,15 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({
       ...stats,
+      grid: {
+        elevationsM: Array.from(meters),
+        width: size,
+        height: size,
+        west,
+        south,
+        east,
+        north,
+      },
       sourceLabel: RESEARCH_TERRAIN_COPY.source,
     });
   } catch (err) {

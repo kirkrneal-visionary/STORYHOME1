@@ -213,6 +213,19 @@ export type ResearchParcelTerrainStats = {
   slopeBands: Record<ResearchTerrainSlopeBandId, number>;
   aspectSummary: string;
   archieRead: string;
+  /**
+   * Bare-earth samples used by Subdivide. Row 0 is north.
+   * Absent on older responses. Relief exaggeration is not included.
+   */
+  grid?: {
+    elevationsM: number[];
+    width: number;
+    height: number;
+    west: number;
+    south: number;
+    east: number;
+    north: number;
+  } | null;
 };
 
 export function pointInRing(

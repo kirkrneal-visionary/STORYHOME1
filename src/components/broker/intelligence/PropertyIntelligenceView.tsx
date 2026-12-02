@@ -35,6 +35,7 @@ const SUBDIVIDE_MAP_ACTION_HEADER: Record<
 > = {
   select: "Select parcels on map",
   frontage: "Choose frontage on map",
+  entrance: "Set the entrance on the map",
   edit: "Edit layout on map",
 };
 import {
@@ -1942,6 +1943,12 @@ export function PropertyIntelligenceView({
           onSubdivideSectionChange={setSubdivideSection}
           subdivideMapAction={subdivideMapAction}
           onSubdivideMapActionChange={setSubdivideMapAction}
+          onSubdivideRevealSheet={() => {
+            setSubdivideSection("results");
+            setSheetSnap((snap) =>
+              snap === "collapsed" || snap === "peek" ? "expanded" : snap,
+            );
+          }}
           className="absolute inset-0 h-full w-full min-h-0"
         />
 

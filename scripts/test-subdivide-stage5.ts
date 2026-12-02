@@ -22,7 +22,7 @@ import {
   nrcsRunoffDepthIn,
 } from "../src/lib/shi/subdivide-hydro.ts";
 
-assert.equal(SUBDIVIDE_CONCEPT_ENGINE, "layout_v1");
+assert.equal(SUBDIVIDE_CONCEPT_ENGINE, "layout_v2");
 assert.equal(SUBDIVIDE_HYDRO_ENGINE, "hydro_cn_v1");
 assert.equal(SCS_STORM_DISTRIBUTION.honesty, "Assumption");
 assert.match(SUBDIVIDE_CONCEPT_LABEL, /Development concept/);
@@ -154,9 +154,23 @@ assert.equal(alt.summary.drainageHonesty, "Calculated");
 assert.match(alt.summary.drainageStatus, /Runoff depth|Detention volume Unresolved/i);
 assert.equal(alt.summary.terrainMeanSlopePct, 4.2);
 assert.equal(alt.summary.mappedRoadFrontageFt, 620);
-assert.ok(alt.features.some((f) => f.properties.kind === "drainage_reservation"));
+assert.ok(
+  alt.explanation.some((l) =>
+    l.toLowerCase().includes("basic layout without terrain analysis"),
+  ),
+  "summary stats without a grid are not terrain analysis",
+);
+assert.ok(
+  !alt.features.some((f) => f.properties.kind === "drainage_reservation"),
+  "US-59 summary does not invent a drainage polygon",
+);
 assert.ok(
   alt.explanation.some((l) => /3DEP|Visual exaggeration/i.test(l)),
+);
+assert.ok(
+  alt.assumptions.some((l) => /highway/i.test(l)) ||
+    alt.gaps.some((l) => /highway/i.test(l)),
+  "highway frontage is not automatic access",
 );
 assert.ok(alt.explanation.some((l) => /mapped ≠ legal access|≠ legal access/i.test(l)));
 assert.ok(alt.assumptions.some((a) => /Type III|SCS/i.test(a)));

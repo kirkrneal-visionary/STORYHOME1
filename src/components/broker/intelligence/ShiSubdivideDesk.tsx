@@ -53,12 +53,22 @@ export type SubdivideSiteContext = {
   mappedRoadFrontageFt: number | null;
   mappedRoadRoutes: string | null;
   mappedRoadHonesty: string | null;
+  /** Elevation samples for the street generator. Not the relief slider. */
+  terrainGrid: {
+    elevationsM: number[];
+    width: number;
+    height: number;
+    west: number;
+    south: number;
+    east: number;
+    north: number;
+  } | null;
   loading: boolean;
 };
 
 export type SubdivideSheetSection = "land" | "layout" | "options" | "results";
 
-export type SubdivideMapAction = "select" | "frontage" | "edit" | null;
+export type SubdivideMapAction = "select" | "frontage" | "entrance" | "edit" | null;
 
 export type ShiSubdivideDeskProps = {
   parcels: SubdivideSelectedParcel[];
@@ -309,11 +319,32 @@ function ResultsBlock({
       {s.drainageReserveAcres > 0
         ? row(
             "drainage",
-            "Drainage reservation",
+            "Potential drainage area",
             `${formatConceptAcres(s.drainageReserveAcres)} ac`,
             s.drainageHonesty,
           )
         : null}
+      {(() => {
+        const lot = alt.features.find(
+          (f) =>
+            f.properties.id === highlightId &&
+            (f.properties.kind === "residential_lot" ||
+              f.properties.kind === "commercial_lot"),
+        );
+        if (!lot) return null;
+        return (
+          <div
+            data-subdivide-lot-detail
+            className="rounded-lg bg-gold/15 px-3 py-2.5 text-[15px] text-[var(--paper)] ring-1 ring-gold/40"
+          >
+            <div className="font-semibold">{lot.properties.label}</div>
+            <div className="mt-0.5 font-mono text-[12px] text-[var(--muted)]">
+              {formatConceptAcres(lot.properties.acres)} ac · Calculated from
+              this lot
+            </div>
+          </div>
+        );
+      })()}
       <p
         data-subdivide-drainage-status
         className="px-1 text-[12px] leading-snug text-[var(--muted)]"
@@ -336,10 +367,15 @@ const MAP_ACTION_COPY: Record<
     title: "Choose frontage",
     instruction: "Tap two points on the parcel boundary for commercial frontage.",
   },
+  entrance: {
+    title: "Set entrance",
+    instruction:
+      "Tap the boundary where the street should come in. A highway is not an automatic entrance. Then tap Done and Update layout.",
+  },
   edit: {
     title: "Inspect layout",
     instruction:
-      "Pan and zoom to inspect roads and lots. Tap a Results row to highlight that use. Change Layout priorities and Update layout to redraw.",
+      "Pan and zoom to inspect roads and lots. Tap a lot to open it here. Change Layout priorities and Update layout to redraw.",
   },
 };
 
@@ -1058,6 +1094,14 @@ export function ShiSubdivideDesk({
             ) : null}
             <button
               type="button"
+              data-subdivide-set-entrance
+              onClick={() => startMapAction("entrance")}
+              className="min-h-11 w-full rounded-xl bg-[color-mix(in_srgb,var(--paper)_12%,transparent)] px-4 text-[15px] font-bold text-[var(--paper)]"
+            >
+              Set entrance
+            </button>
+            <button
+              type="button"
               data-subdivide-generate
               disabled={!canGenerate}
               onClick={() => {
@@ -1122,9 +1166,9 @@ export function ShiSubdivideDesk({
               ))}
             </div>
             <p className="text-[12px] leading-snug text-[var(--muted)]">
-              Road, green-space, terrain, and drainage assumptions. Follow
-              terrain biases drainage using 3DEP aspect when available.
-              Visual exaggeration never enters math.
+              Streets follow the boundary. When an elevation grid is loaded,
+              steep ground and drainage are reserved first. The relief view
+              does not change the drawing.
             </p>
           </div>
 
