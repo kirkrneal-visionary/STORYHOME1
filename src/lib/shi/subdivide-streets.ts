@@ -4380,6 +4380,339 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     }
   }
 
+  // Deep lots that face one street and reach the next are cut in two, then
+  // any curb that is still open gets a lot of the same depth as the row.
+  if (streetTree) {
+    const curb = halfRow + 2.2;
+    const keepOff = halfRow + 1.5;
+    const rowDepth = 70;
+    const sq = (acres: number) => acres * SQ_M_PER_ACRE;
+    const openPt = (p: Vec, self: Vec[] | null) =>
+      inParent(p) &&
+      !inHole(p) &&
+      buildable(p) &&
+      distToOtherRoads(p, self) >= keepOff &&
+      !realBulbs.some((b) => len(sub(p, b.center)) < b.radius + 1);
+    const minRoad = (ring: Vec[], cl: Vec[]) => {
+      let best = Infinity;
+      for (const p of ring) {
+        const hit = nearestOnPolyline(p, cl);
+        if (hit && hit.d < best) best = hit.d;
+      }
+      return best;
+    };
+    const tangentAt = (cl: Vec[], p: Vec) => {
+      let best = Infinity;
+      let tan = { x: 1, y: 0 };
+      for (let i = 0; i < cl.length - 1; i++) {
+        const a = cl[i]!;
+        const b = cl[i + 1]!;
+        const ab = sub(b, a);
+        const L = len(ab);
+        if (L < 1) continue;
+        const t = Math.max(0, Math.min(1, dot(sub(p, a), ab) / (L * L)));
+        const q = add(a, scale(ab, t));
+        const d = len(sub(p, q));
+        if (d < best) {
+          best = d;
+          tan = scale(ab, 1 / L);
+        }
+      }
+      return tan;
+    };
+    const offPavement = (ring: Vec[]) => {
+      if (ring.length < 3) return false;
+      const pts: Vec[] = [];
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i]!;
+        const b = ring[(i + 1) % ring.length]!;
+        const n = Math.max(1, Math.ceil(len(sub(b, a)) / 6));
+        for (let k = 0; k <= n; k++) pts.push(lerp(a, b, k / n));
+      }
+      const xs = ring.map((p) => p.x);
+      const ys = ring.map((p) => p.y);
+      for (let x = Math.min(...xs); x <= Math.max(...xs); x += 6) {
+        for (let y = Math.min(...ys); y <= Math.max(...ys); y += 6) {
+          const p = { x, y };
+          if (pointInPolyLocal(p, ring)) pts.push(p);
+        }
+      }
+      for (const s of pts) {
+        if (!inParent(s) || inHole(s) || !buildable(s)) return false;
+        if (distToOtherRoads(s, null) < halfRow - 0.4) return false;
+        if (realBulbs.some((b) => len(sub(s, b.center)) < b.radius - 1)) return false;
+      }
+      return true;
+    };
+    const lotPolys = (skip: (typeof resLots)[number] | null) =>
+      resLots
+        .filter((other) => other !== skip)
+        .map((other) => {
+          const ol = other.ring.map((pt) => toLocal(frame, pt));
+          if (ol.length >= 2 && len(sub(ol[0]!, ol[ol.length - 1]!)) < 0.05) ol.pop();
+          return ol;
+        })
+        .filter((ol) => ol.length >= 3);
+    const hitsLots = (ring: Vec[], polys: Vec[][]) => {
+      const xs = ring.map((p) => p.x);
+      const ys = ring.map((p) => p.y);
+      for (let x = Math.min(...xs); x <= Math.max(...xs); x += 4) {
+        for (let y = Math.min(...ys); y <= Math.max(...ys); y += 4) {
+          const p = { x, y };
+          if (!pointInPolyLocal(p, ring)) continue;
+          let edge = Infinity;
+          for (let k = 0; k < ring.length; k++) {
+            edge = Math.min(edge, distPointSeg(p, ring[k]!, ring[(k + 1) % ring.length]!));
+          }
+          if (edge < 4) continue;
+          for (const ol of polys) {
+            if (pointInPolyLocal(p, ol)) return true;
+          }
+        }
+      }
+      return false;
+    };
+    for (const lot of resLots.slice()) {
+      if (lot.acres < 0.75) continue;
+      const poly = lot.ring.map((p) => toLocal(frame, p));
+      if (poly.length >= 2 && len(sub(poly[0]!, poly[poly.length - 1]!)) < 0.05) poly.pop();
+      if (poly.length < 4) continue;
+      const ranked = roads
+        .map((cl) => ({ cl, d: minRoad(poly, cl) }))
+        .sort((a, b) => a.d - b.d);
+      const frontRoad = ranked[0];
+      const sideRoad = ranked.find((r) => r.cl !== frontRoad?.cl && r.d > halfRow + 4 && r.d < 42);
+      if (!frontRoad || !sideRoad || frontRoad.d > halfRow + 4) continue;
+      const heart = centroid(poly);
+      if (Math.abs(dot(tangentAt(frontRoad.cl, heart), tangentAt(sideRoad.cl, heart))) > 0.78) continue;
+      let edge = -1;
+      let edgeD = Infinity;
+      for (let i = 0; i < poly.length; i++) {
+        const mid = lerp(poly[i]!, poly[(i + 1) % poly.length]!, 0.5);
+        const hit = nearestOnPolyline(mid, sideRoad.cl);
+        if (hit && hit.d < edgeD) {
+          edgeD = hit.d;
+          edge = i;
+        }
+      }
+      if (edge < 0) continue;
+      const i0 = edge;
+      const i1 = (edge + 1) % poly.length;
+      const d0 = minRoad([poly[i0]!], frontRoad.cl);
+      const d1 = minRoad([poly[i1]!], frontRoad.cl);
+      if (Math.min(d0, d1) <= halfRow + 6 && Math.max(d0, d1) < halfRow + 12) continue;
+      const stationOf = (p: Vec) => {
+        let best = Infinity;
+        let s = 0;
+        let acc = 0;
+        for (let i = 0; i < sideRoad.cl.length - 1; i++) {
+          const a = sideRoad.cl[i]!;
+          const b = sideRoad.cl[i + 1]!;
+          const ab = sub(b, a);
+          const L = len(ab);
+          if (L < 1e-6) continue;
+          const t = Math.max(0, Math.min(1, dot(sub(p, a), ab) / (L * L)));
+          const q = add(a, scale(ab, t));
+          const d = len(sub(p, q));
+          if (d < best) {
+            best = d;
+            s = acc + t * L;
+          }
+          acc += L;
+        }
+        return s;
+      };
+      const pointAt = (s: number) => {
+        let acc = 0;
+        for (let i = 0; i < sideRoad.cl.length - 1; i++) {
+          const a = sideRoad.cl[i]!;
+          const b = sideRoad.cl[i + 1]!;
+          const L = len(sub(b, a));
+          if (L < 1e-6) continue;
+          if (acc + L >= s || i === sideRoad.cl.length - 2) {
+            const t = Math.max(0, Math.min(1, (s - acc) / L));
+            return { p: lerp(a, b, t), tan: scale(sub(b, a), 1 / L) };
+          }
+          acc += L;
+        }
+        return null;
+      };
+      const sStart = stationOf(poly[i0]!);
+      const sEnd = stationOf(poly[i1]!);
+      const lo = Math.min(sStart, sEnd);
+      const hi = Math.max(sStart, sEnd);
+      if (hi - lo < 16) continue;
+      const curbPts: Vec[] = [];
+      for (let s = lo; s <= hi + 0.1; s += 8) {
+        const at = pointAt(Math.min(s, hi));
+        if (!at) continue;
+        let nrm = { x: -at.tan.y, y: at.tan.x };
+        if (dot(nrm, sub(heart, at.p)) < 0) nrm = scale(nrm, -1);
+        const q = add(at.p, scale(nrm, curb));
+        if (!openPt(q, sideRoad.cl)) continue;
+        const prev = curbPts[curbPts.length - 1];
+        if (prev && len(sub(prev, q)) < 3) continue;
+        curbPts.push(q);
+      }
+      if (sStart > sEnd) curbPts.reverse();
+      if (curbPts.length < 2) continue;
+      const expanded: Vec[] = [...curbPts];
+      for (let k = 1; k < poly.length; k++) expanded.push(poly[(i1 + k) % poly.length]!);
+      const mid = lerp(curbPts[0]!, curbPts[curbPts.length - 1]!, 0.5);
+      const along = norm(sub(curbPts[curbPts.length - 1]!, curbPts[0]!));
+      let inward = { x: -along.y, y: along.x };
+      if (dot(inward, sub(heart, mid)) < 0) inward = scale(inward, -1);
+      const originalArea = Math.abs(ringArea(poly));
+      let chosen: { front: Vec[]; back: Vec[] } | null = null;
+      let chosenGap = Infinity;
+      for (let depth = 16; depth <= 64; depth += 2) {
+        const origin = add(mid, scale(inward, depth));
+        const big = 500;
+        const nearClip = [
+          add(origin, add(scale(along, -big), scale(inward, -big))),
+          add(origin, add(scale(along, big), scale(inward, -big))),
+          add(origin, add(scale(along, big), scale(inward, 1))),
+          add(origin, add(scale(along, -big), scale(inward, 1))),
+        ];
+        const farClip = [
+          add(origin, add(scale(along, -big), scale(inward, -1))),
+          add(origin, add(scale(along, big), scale(inward, -1))),
+          add(origin, add(scale(along, big), scale(inward, big))),
+          add(origin, add(scale(along, -big), scale(inward, big))),
+        ];
+        const front = clipToConvex(expanded, nearClip);
+        const back = clipToConvex(poly, farClip);
+        if (front.length < 3 || back.length < 3) continue;
+        const fa = Math.abs(ringArea(front));
+        const ba = Math.abs(ringArea(back));
+        if (fa < sq(0.42) || fa > sq(0.72)) continue;
+        if (ba < sq(0.42) || ba > originalArea - sq(0.08)) continue;
+        if (!offPavement(front) || !offPavement(back)) continue;
+        if (hitsLots(front, lotPolys(lot)) || hitsLots(back, lotPolys(lot))) continue;
+        if (pointInPolyLocal(centroid(front), back) || pointInPolyLocal(centroid(back), front)) continue;
+        const gap = Math.abs(fa - sq(0.52));
+        if (gap < chosenGap) {
+          chosenGap = gap;
+          chosen = { front, back };
+        }
+      }
+      if (!chosen) continue;
+      const idx = resLots.indexOf(lot);
+      if (idx < 0) continue;
+      resLots.splice(
+        idx,
+        1,
+        {
+          ring: chosen.front.map((p) => toLatLng(frame, p)),
+          acres: Math.abs(ringArea(chosen.front)) / SQ_M_PER_ACRE,
+        },
+        {
+          ring: chosen.back.map((p) => toLatLng(frame, p)),
+          acres: Math.abs(ringArea(chosen.back)) / SQ_M_PER_ACRE,
+        },
+      );
+    }
+
+    // Open curb beyond those pieces. Same depth as the row, and only where
+    // the strip is about half an acre or more before the green or a bulb.
+    const frontOff = halfRow + 2.4;
+    for (const cl of roads) {
+      let total = 0;
+      const spans: { a: Vec; b: Vec; acc: number; len: number }[] = [];
+      for (let i = 0; i < cl.length - 1; i++) {
+        const a = cl[i]!;
+        const b = cl[i + 1]!;
+        const L = len(sub(b, a));
+        spans.push({ a, b, acc: total, len: L });
+        total += L;
+      }
+      // The open curb past the junction is this east-west street.
+      // The longer streets already have their row.
+      if (total < 160 || total > 250) continue;
+      const atS = (s: number) => {
+        for (let i = 0; i < spans.length; i++) {
+          const seg = spans[i]!;
+          if (seg.acc + seg.len >= s || i === spans.length - 1) {
+            const t = seg.len < 1e-6 ? 0 : Math.max(0, Math.min(1, (s - seg.acc) / seg.len));
+            return { p: lerp(seg.a, seg.b, t), tan: scale(sub(seg.b, seg.a), 1 / Math.max(seg.len, 1e-6)) };
+          }
+        }
+        return null;
+      };
+      for (const side of [1, -1]) {
+        let run: { p: Vec; n: Vec; depth: number }[] = [];
+        const polysNow = () => lotPolys(null);
+        const blocked = (q: Vec, polys: Vec[][]) => {
+          if (!inParent(q) || inHole(q) || !buildable(q)) return true;
+          if (distToOtherRoads(q, cl) < keepOff) return true;
+          if (realBulbs.some((b) => len(sub(q, b.center)) < b.radius + 1)) return true;
+          return polys.some((ol) => pointInPolyLocal(q, ol));
+        };
+        const place = (part: { p: Vec; n: Vec; depth: number }[]) => {
+          if (part.length < 3) return;
+          const poly: Vec[] = [];
+          for (const st of part) poly.push(add(st.p, scale(st.n, frontOff)));
+          for (let k = part.length - 1; k >= 0; k--) {
+            const st = part[k]!;
+            poly.push(add(st.p, scale(st.n, frontOff + Math.min(rowDepth, st.depth))));
+          }
+          const acres = Math.abs(ringArea(poly)) / SQ_M_PER_ACRE;
+          if (acres < 0.5 || acres > 1.2) return;
+          if (!offPavement(poly) || hitsLots(poly, polysNow())) return;
+          resLots.push({ ring: poly.map((p) => toLatLng(frame, p)), acres });
+        };
+        const flush = () => {
+          let i = 0;
+          while (i + 2 < run.length) {
+            let best = -1;
+            for (let j = i + 3; j <= run.length; j++) {
+              const part = run.slice(i, j);
+              const poly: Vec[] = [];
+              for (const st of part) poly.push(add(st.p, scale(st.n, frontOff)));
+              for (let k = part.length - 1; k >= 0; k--) {
+                const st = part[k]!;
+                poly.push(add(st.p, scale(st.n, frontOff + Math.min(rowDepth, st.depth))));
+              }
+              const acres = Math.abs(ringArea(poly)) / SQ_M_PER_ACRE;
+              if (acres >= 0.5 && acres <= 0.95) best = j;
+              if (acres > 0.95) break;
+            }
+            if (best < 0) break;
+            place(run.slice(i, best));
+            i = best;
+          }
+          run = [];
+        };
+        const polys = polysNow();
+        for (let s = 8; s < total - 6; s += 8) {
+          const at = atS(s);
+          if (!at) continue;
+          const left = { x: -at.tan.y, y: at.tan.x };
+          const nrm = scale(left, side);
+          const curbP = add(at.p, scale(nrm, frontOff));
+          if (blocked(curbP, polys)) {
+            flush();
+            continue;
+          }
+          let depth = 0;
+          for (let d = 8; d <= rowDepth + 8; d += 4) {
+            const q = add(at.p, scale(nrm, frontOff + d));
+            if (blocked(q, polys)) break;
+            depth = d;
+          }
+          if (depth < 24) {
+            flush();
+            continue;
+          }
+          const prev = run[run.length - 1];
+          if (prev && len(sub(prev.p, at.p)) > 14) flush();
+          run.push({ p: at.p, n: nrm, depth });
+        }
+        flush();
+      }
+    }
+  }
+
   resLots.sort((a, b) => {
     const ca = centroid(a.ring.map((p) => toLocal(frame, p)));
     const cb = centroid(b.ring.map((p) => toLocal(frame, p)));
