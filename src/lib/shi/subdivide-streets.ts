@@ -2920,7 +2920,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     const acres = acresOfRing(ll);
     // A sliver under about 0.4 ac is dropped. Bulb lots use the same floor.
     if (acres + 1e-6 < 0.4) return;
-    if (acres > targetAcres * 2.6) return;
+    // A real tract keeps a row near one acre. A field can still hold a wider lot.
+    if (acres > targetAcres * (streetTree ? 1.35 : 2.6)) return;
     const xs = corners.map((p) => p.x);
     const ys = corners.map((p) => p.y);
     const spanX = Math.max(...xs) - Math.min(...xs);
@@ -2971,6 +2972,26 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       if (!touchesStreet(corners) || !lotOk(corners)) return;
       acceptLot(corners);
     };
+    // A bulb lot is narrow at the curb, so a few samples sit on the pavement.
+    const tryBulbLot = (corners: Vec[], bulb: { center: Vec; radius: number }) => {
+      if (corners.length < 3) return false;
+      const acres = Math.abs(ringArea(corners)) / SQ_M_PER_ACRE;
+      if (acres < 0.4 || acres > 1.15) return false;
+      const samples = sampleInside(corners);
+      if (samples.length < 3) return false;
+      for (const s of samples) {
+        if (!inParent(s) || inHole(s)) return false;
+        if (!buildable(s) && len(sub(s, bulb.center)) > bulb.radius + 6) return false;
+        const mark = stamp.get(keyOf(s));
+        if (mark === "lot" || mark === "hold") return false;
+        if (hitsRoad(s) && len(sub(s, bulb.center)) > bulb.radius + 8) return false;
+      }
+      const nearCurb = corners.some((p) => len(sub(p, bulb.center)) <= bulb.radius + 6);
+      if (!nearCurb && !touchesStreet(corners)) return false;
+      const before = resLots.length;
+      acceptLot(corners);
+      return resLots.length > before;
+    };
 
     // A leftover strip that runs the length of a street is cut into fronting
     // lots. A single column is not kept.
@@ -2986,6 +3007,38 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
       const h = maxY - minY;
       const longSide = Math.max(w, h);
       const shortSide = Math.min(w, h);
+      if (streetTree) {
+        const acres = Math.abs(ringArea(poly)) / SQ_M_PER_ACRE;
+        if (acres <= 1.15 && longSide < 95 && longSide < shortSide * 2.05) {
+          tryLot(poly);
+          return;
+        }
+        const vertical = h >= w;
+        const span = Math.max(1, vertical ? h : w);
+        const start = vertical ? minY : minX;
+        const pieces = Math.max(2, Math.round(span / 62));
+        const win = span / pieces;
+        for (let i = 0; i < pieces && resLots.length < maxLots; i++) {
+          const cursor = start + i * win;
+          const cut = cursor + win;
+          const rect = vertical
+            ? [
+                { x: minX - 2, y: cursor },
+                { x: maxX + 2, y: cursor },
+                { x: maxX + 2, y: cut },
+                { x: minX - 2, y: cut },
+              ]
+            : [
+                { x: cursor, y: minY - 2 },
+                { x: cut, y: minY - 2 },
+                { x: cut, y: maxY + 2 },
+                { x: cursor, y: maxY + 2 },
+              ];
+          const piece = clipToConvex(poly, rect);
+          if (piece.length >= 3) tryLot(piece);
+        }
+        return;
+      }
       if (longSide < 120 || longSide < shortSide * 2.8) {
         tryLot(poly);
         return;
@@ -3045,6 +3098,165 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         cursor = cut + 0.6;
       }
     };
+
+    // On a real tract, several lots sit around each bulb before the street row.
+    // Each one is narrow at the curb and only as deep as the buildable ground.
+    if (streetTree) {
+      const angDiff = (a: number, b: number) => {
+        let d = a - b;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        return Math.abs(d);
+      };
+      const rays = 48;
+      const rayStep = (Math.PI * 2) / rays;
+      for (const bulb of realBulbs) {
+        let stem = Math.atan2(v.y, v.x);
+        let bestStem = Infinity;
+        for (const cl of roads) {
+          const total = polylineLength(cl);
+          for (let d = 0; d <= total; d += 8) {
+            const at = pointAlong(cl, d);
+            if (!at) continue;
+            const dist = len(sub(at.p, bulb.center));
+            if (dist > bulb.radius + 1 && dist < bulb.radius + 24 && dist < bestStem) {
+              bestStem = dist;
+              stem = Math.atan2(at.p.y - bulb.center.y, at.p.x - bulb.center.x);
+            }
+          }
+        }
+        const reach: number[] = [];
+        for (let k = 0; k < rays; k++) {
+          const ang = -Math.PI + (k + 0.5) * rayStep;
+          if (angDiff(ang, stem) < 0.42) {
+            reach.push(0);
+            continue;
+          }
+          const dir = { x: Math.cos(ang), y: Math.sin(ang) };
+          let r = bulb.radius + 8;
+          while (r < bulb.radius + 110) {
+            const p = add(bulb.center, scale(dir, r));
+            if (!inParent(p) || !buildable(p) || inHole(p)) break;
+            if (hitsRoad(p) && r > bulb.radius + 10) break;
+            r += 4;
+          }
+          reach.push(r - bulb.radius);
+        }
+        const groups: number[][] = [];
+        let group: number[] = [];
+        for (let k = 0; k < rays; k++) {
+          if (reach[k]! >= 48) group.push(k);
+          else if (group.length) {
+            groups.push(group);
+            group = [];
+          }
+        }
+        if (group.length) groups.push(group);
+        if (
+          groups.length >= 2 &&
+          groups[0]![0] === 0 &&
+          groups[groups.length - 1]![groups[groups.length - 1]!.length - 1] === rays - 1
+        ) {
+          const tail = groups.pop()!;
+          groups[0] = [...tail, ...groups[0]!.map((k) => k + rays)];
+        }
+        const inner = bulb.radius + 2.4;
+        const reachAt = (k: number) => reach[((k % rays) + rays) % rays]!;
+        const offRoad = (wedge: Vec[]) => {
+          const pts: Vec[] = [];
+          for (let i = 0; i < wedge.length; i++) {
+            const a = wedge[i]!;
+            const b = wedge[(i + 1) % wedge.length]!;
+            const n = Math.max(1, Math.ceil(len(sub(b, a)) / 8));
+            for (let k = 0; k < n; k++) pts.push(lerp(a, b, k / n));
+          }
+          const xs = wedge.map((p) => p.x);
+          const ys = wedge.map((p) => p.y);
+          for (let x = Math.min(...xs); x <= Math.max(...xs); x += 8) {
+            for (let y = Math.min(...ys); y <= Math.max(...ys); y += 8) {
+              const p = { x, y };
+              if (pointInPolyLocal(p, wedge)) pts.push(p);
+            }
+          }
+          if (pts.length < 3) return false;
+          for (const s of pts) {
+            if (!inParent(s) || inHole(s)) return false;
+            const fromBulb = len(sub(s, bulb.center));
+            if (fromBulb < bulb.radius - 0.4) return false;
+            if (!buildable(s) && fromBulb > bulb.radius + 6) return false;
+            if (distToOtherRoads(s, null) < halfRow + 0.4) return false;
+          }
+          return true;
+        };
+        for (const ids of groups) {
+          let cursor = 0;
+          while (cursor < ids.length) {
+            let best: Vec[] | null = null;
+            let bestEnd = cursor;
+            for (let end = cursor; end < ids.length; end++) {
+              const slice = ids.slice(cursor, end + 1);
+              const minR = Math.min(...slice.map(reachAt));
+              const ang0 = -Math.PI + (slice[0]! + 0.08) * rayStep;
+              const ang1 = -Math.PI + (slice[slice.length - 1]! + 0.92) * rayStep;
+              const theta = ang1 - ang0;
+              if (theta < 0.4) continue;
+              if (theta > 0.9) break;
+              const full = Math.min(104, minR - 3);
+              const build = (aA: number, aB: number, depth: number): Vec[] => {
+                const outerR = bulb.radius + depth;
+                const wedge: Vec[] = [];
+                for (let t = 0; t <= 5; t++) {
+                  const ang = aA + (aB - aA) * (t / 5);
+                  wedge.push({
+                    x: bulb.center.x + Math.cos(ang) * inner,
+                    y: bulb.center.y + Math.sin(ang) * inner,
+                  });
+                }
+                for (let t = 5; t >= 0; t--) {
+                  const ang = aA + (aB - aA) * (t / 5);
+                  wedge.push({
+                    x: bulb.center.x + Math.cos(ang) * outerR,
+                    y: bulb.center.y + Math.sin(ang) * outerR,
+                  });
+                }
+                return wedge;
+              };
+              let fitted = false;
+              for (let inset = 0; inset < theta * 0.34; inset += 0.05) {
+                const aA = ang0 + inset;
+                const aB = ang1 - inset;
+                const th = aB - aA;
+                if (th < 0.4) break;
+                const areaAt = (depth: number) =>
+                  (0.5 *
+                    ((bulb.radius + depth) * (bulb.radius + depth) - inner * inner) *
+                    th) /
+                  SQ_M_PER_ACRE;
+                if (areaAt(full) < 0.42) break;
+                let depth0 = full;
+                while (depth0 > 34 && areaAt(depth0) > 0.72) depth0 -= 8;
+                for (let depth = depth0; depth >= 30; depth -= 8) {
+                  if (areaAt(depth) < 0.42) break;
+                  const wedge = build(aA, aB, depth);
+                  if (!offRoad(wedge)) continue;
+                  best = wedge;
+                  bestEnd = end;
+                  fitted = true;
+                  break;
+                }
+                if (fitted) break;
+              }
+              if (fitted) break;
+            }
+            if (!best || !tryBulbLot(best, bulb)) {
+              cursor += 1;
+              continue;
+            }
+            cursor = bestEnd + 1;
+          }
+        }
+      }
+    }
 
     // A ring around each bulb: narrow at the curb, wider at the back.
     for (const bulb of realBulbs) {
@@ -3334,9 +3546,30 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
               cursor += 7;
               continue;
             }
-            let end = Math.min(total - 2, cursor + frontageM);
-            while (end > cursor + frontageM * 0.4 && !clearAt(end - 1)) end -= 4;
-            if (end < cursor + frontageM * 0.4) {
+            let probeDepth = 28;
+            if (streetTree) {
+              const at = pointAlong(cl, Math.min(total - 2, cursor + 6));
+              if (at) {
+                const nrm = norm(scale(perp(at.along), side));
+                while (probeDepth < 72) {
+                  const p = add(at.p, scale(nrm, halfRow + 1.7 + probeDepth));
+                  const blocked =
+                    !buildable(p) ||
+                    !inParent(p) ||
+                    inHole(p) ||
+                    distToOtherRoads(p, cl) < halfRow + 3.5 ||
+                    realBulbs.some((bb) => len(sub(p, bb.center)) < bb.radius + 3);
+                  if (blocked) break;
+                  probeDepth += 4;
+                }
+              }
+            }
+            const rowFront = streetTree
+              ? Math.min(88, Math.max(42, (SQ_M_PER_ACRE * 0.92) / Math.max(probeDepth, 28)))
+              : frontageM;
+            let end = Math.min(total - 2, cursor + rowFront);
+            while (end > cursor + rowFront * 0.45 && !clearAt(end - 1)) end -= 4;
+            if (end < cursor + rowFront * 0.45) {
               cursor += 8;
               continue;
             }
@@ -3350,7 +3583,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
             const mid = lerp(a.p, bpt.p, 0.5);
             const nmid = norm(add(n0, n1));
             // One lot deep, so the opposite row can front the next street.
-            const cap = Math.max(34, lotDepthM * 0.98);
+            const cap = streetTree ? 72 : Math.max(34, lotDepthM * 0.98);
             while (depth < cap) {
               const edge = innerOff + depth;
               const probes = [
@@ -3397,7 +3630,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
               return null;
             };
             let fit = tryDepths();
-            if (!fit && end < total - 8) {
+            if (!fit && !streetTree && end < total - 8) {
               const longer = Math.min(total - 2, cursor + frontageM * 2.4);
               const b2 = pointAlong(cl, longer);
               if (b2 && clearAt(longer - 1)) {
@@ -3457,7 +3690,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
               continue;
             }
             let depth = 4;
-            while (depth < (streetTree ? 110 : 74)) {
+            while (depth < (streetTree ? 68 : 74)) {
               const p = add(at.p, scale(nrm, halfRow + 3 + depth));
               if (taken(p) || distToOtherRoads(p, cl) < halfRow + 3) break;
               depth += 4;
@@ -3466,11 +3699,20 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           }
           let run: { p: Vec; n: Vec; depth: number }[] = [];
           const flush = () => {
-            const chunk = Math.max(3, Math.round(frontageM / 8));
+            const depthHint = run.length
+              ? Math.min(...run.map((st) => st.depth))
+              : 40;
+            const wantM = (SQ_M_PER_ACRE * 0.92) / Math.max(depthHint, 28);
+            const chunk = streetTree
+              ? Math.max(5, Math.min(11, Math.round(wantM / 8)))
+              : Math.max(3, Math.round(frontageM / 8));
             for (let i = 0; i + 2 < run.length; i += chunk) {
               const part = run.slice(i, Math.min(run.length, i + chunk + 1));
               if (part.length < 3) continue;
               if (part.some((st) => st.depth < (streetTree ? 14 : 20))) continue;
+              const evenDepth = streetTree
+                ? Math.min(70, ...part.map((st) => st.depth))
+                : 0;
               for (let shrink = 0; shrink <= 20; shrink += 4) {
                 const poly: Vec[] = [];
                 for (const st of part) {
@@ -3478,7 +3720,9 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
                 }
                 for (let k = part.length - 1; k >= 0; k--) {
                   const st = part[k]!;
-                  const d = Math.max(16, st.depth - 3 - shrink);
+                  const d = streetTree
+                    ? Math.max(18, evenDepth - shrink)
+                    : Math.max(16, st.depth - 3 - shrink);
                   poly.push(add(st.p, scale(st.n, halfRow + 3 + d)));
                 }
                 const xs = poly.map((p) => p.x);
@@ -3515,7 +3759,11 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
             run = [];
           };
           for (const st of stations) {
-            if (st.depth >= 20) run.push(st);
+            const closeEnough =
+              run.length === 0 ||
+              !streetTree ||
+              Math.abs(st.depth - run[run.length - 1]!.depth) < 16;
+            if (st.depth >= 20 && closeEnough) run.push(st);
             else flush();
           }
           flush();
@@ -3725,6 +3973,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         if (hit.d < 3 || hit.d > 22) return p;
         const moved = add(hit.p, scale(norm(sub(p, hit.p)), 3));
         if (!inParent(moved)) return p;
+        if (streetTree && distToOtherRoads(moved, null) < halfRow + 1) return p;
+        if (streetTree && realBulbs.some((b) => len(sub(moved, b.center)) < b.radius + 1)) return p;
         const ll = toLatLng(frame, moved);
         if (reservationLL.some((r) => pointInPolygon(ll, r))) return p;
         changed = true;
@@ -3914,7 +4164,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
 
   // Push each lot's back edge out to the green so a pocket beside the
   // ravine does not stay empty. The street edge stays put.
-  if (shapedGreen) {
+  // A real-tract row keeps one depth, so this grow stays on the ravine path.
+  if (shapedGreen && !streetTree) {
     for (let i = 0; i < resLots.length; i++) {
       const local = resLots[i]!.ring.map((p) => toLocal(frame, p));
       const c = centroid(local);
