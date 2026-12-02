@@ -47,6 +47,8 @@ export type LayoutBuildArgs = {
   adjoiningRoads?: SubdivideAdjoiningRoad[];
   /** Route names when lines were not loaded. Highway names are not access. */
   mappedRouteIds?: string[];
+  /** CAD interior rings. Not buildable, and not drawn as a street. */
+  holes?: LatLng[][];
 };
 
 export type LayoutBuildResult = {
@@ -696,6 +698,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     entrancePoint,
     adjoiningRoads,
     mappedRouteIds,
+    holes,
   } = args;
 
   const assumptions: string[] = [
@@ -715,6 +718,10 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     ]);
   }
 
+  const holeRings = (holes ?? [])
+    .map((ring) => ring.map((p) => toLocal(frame, p)))
+    .filter((ring) => ring.length >= 3);
+  const inHole = (p: Vec) => holeRings.some((h) => pointInPolyLocal(p, h));
   const inParent = (p: Vec) => localInParent(frame, rings, p);
   const inParentSlack = (p: Vec) => localInParentSlack(frame, rings, p);
 
@@ -2898,7 +2905,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     const samples = sampleInside(corners);
     if (samples.length < 3) return false;
     for (const s of samples) {
-      if (!inParent(s)) return false;
+      if (!inParent(s) || inHole(s)) return false;
       if (hitsRoad(s)) return false;
       const mark = stamp.get(keyOf(s));
       if (mark === "lot" || mark === "hold") return false;
@@ -2954,7 +2961,10 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
           }
         }
       }
-      return bestRoad <= halfRow + 16 || bestBulb <= 8;
+      // On a real tract a lot has to sit on the pavement, not 16 m back in the field.
+      const roadLimit = streetTree ? halfRow + 3.5 : halfRow + 16;
+      const bulbLimit = streetTree ? 4 : 8;
+      return bestRoad <= roadLimit || bestBulb <= bulbLimit;
     };
     const tryLot = (corners: Vec[]) => {
       if (corners.length < 3 || Math.abs(ringArea(corners)) < 300) return;
@@ -3308,8 +3318,8 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
               const nrm = scale(perp(at.along), side);
               const inner = add(at.p, scale(nrm, halfRow + 2.4));
               const outer = add(at.p, scale(nrm, halfRow + (streetTree ? 12 : 22)));
-              if (!buildable(inner) || !inParent(inner)) return false;
-              if (!buildable(outer) || !inParent(outer)) return false;
+              if (!buildable(inner) || !inParent(inner) || inHole(inner)) return false;
+              if (!buildable(outer) || !inParent(outer) || inHole(outer)) return false;
               if (distToOtherRoads(inner, cl) < halfRow + 1.5) return false;
               if (
                 realBulbs.some(
@@ -3352,6 +3362,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
                 (p) =>
                   !buildable(p) ||
                   !inParent(p) ||
+                  inHole(p) ||
                   distToOtherRoads(p, cl) < halfRow + 3.5 ||
                   realBulbs.some((bb) => len(sub(p, bb.center)) < bb.radius + 3),
               );
@@ -3424,7 +3435,7 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
     // and cut it into lots that still front the street.
     if (reservationLL.length > 0) {
       const taken = (p: Vec) => {
-        if (!inParent(p) || !buildable(p) || hitsRoad(p)) return true;
+        if (!inParent(p) || inHole(p) || !buildable(p) || hitsRoad(p)) return true;
         const ll = toLatLng(frame, p);
         return resLots.some((lot) => pointInPolygon(ll, lot.ring));
       };
@@ -3975,13 +3986,146 @@ export function buildLayoutFeatures(args: LayoutBuildArgs): LayoutBuildResult {
         });
       let fronts = false;
       for (const p of grown) {
-        if (distToOtherRoads(p, null) <= halfRow + 16) fronts = true;
+        if (distToOtherRoads(p, null) <= halfRow + (streetTree ? 4 : 16)) fronts = true;
         for (const b of realBulbs) {
-          if (Math.abs(len(sub(p, b.center)) - b.radius) <= 8) fronts = true;
+          if (Math.abs(len(sub(p, b.center)) - b.radius) <= (streetTree ? 4 : 8)) fronts = true;
         }
       }
       if (!clean || !fronts) continue;
       resLots[i] = { ring: grown.map((p) => toLatLng(frame, p)), acres };
+    }
+  }
+
+  // A CAD hole is not a lot and not a road. Keep the street side of any lot
+  // that crossed one, as a straight cut, so the hole is not traced as a loop.
+  if (holeRings.length) {
+    for (let i = resLots.length - 1; i >= 0; i--) {
+      let poly = resLots[i]!.ring.map((p) => toLocal(frame, p));
+      if (poly.length >= 2 && len(sub(poly[0]!, poly[poly.length - 1]!)) < 0.05) poly.pop();
+      let changed = false;
+      for (const hole of holeRings) {
+        const overlaps =
+          pointInPolyLocal(centroid(hole), poly) ||
+          hole.some((p) => pointInPolyLocal(p, poly)) ||
+          poly.some((p) => pointInPolyLocal(p, hole));
+        if (!overlaps) continue;
+        let front = poly[0]!;
+        let frontD = distToOtherRoads(front, null);
+        for (const p of poly) {
+          const d = distToOtherRoads(p, null);
+          if (d < frontD) {
+            frontD = d;
+            front = p;
+          }
+        }
+        let edgeA = hole[0]!;
+        let edgeB = hole[1] ?? hole[0]!;
+        let edgeD = Infinity;
+        for (let k = 0; k < hole.length; k++) {
+          const a = hole[k]!;
+          const b = hole[(k + 1) % hole.length]!;
+          const d = distPointSeg(front, a, b);
+          if (d < edgeD) {
+            edgeD = d;
+            edgeA = a;
+            edgeB = b;
+          }
+        }
+        let nrm = norm(perp(sub(edgeB, edgeA)));
+        if (dot(sub(front, edgeA), nrm) < 0) nrm = scale(nrm, -1);
+        const tangent = norm(sub(edgeB, edgeA));
+        const origin = add(edgeA, scale(nrm, 1.2));
+        const clip = [
+          add(origin, scale(tangent, -500)),
+          add(origin, scale(tangent, 500)),
+          add(add(origin, scale(tangent, 500)), scale(nrm, 500)),
+          add(add(origin, scale(tangent, -500)), scale(nrm, 500)),
+        ];
+        const cut = clipToConvex(poly, clip);
+        if (cut.length >= 3) {
+          poly = cut;
+          changed = true;
+        }
+      }
+      if (!changed) continue;
+      const acres = Math.abs(ringArea(poly)) / SQ_M_PER_ACRE;
+      if (acres < 0.4) {
+        resLots.splice(i, 1);
+        continue;
+      }
+      resLots[i] = { ring: poly.map((p) => toLatLng(frame, p)), acres };
+    }
+  }
+
+  // A box that sits off the pavement is pulled onto the street edge.
+  // A box that still does not front the street or a cul-de-sac is dropped.
+  if (streetTree) {
+    const frontsPavement = (poly: Vec[]): boolean => {
+      let along = 0;
+      for (let k = 0; k < poly.length; k++) {
+        const a = poly[k]!;
+        const b = poly[(k + 1) % poly.length]!;
+        const L = len(sub(b, a));
+        const n = Math.max(1, Math.ceil(L / 4));
+        let close = 0;
+        for (let s = 0; s < n; s++) {
+          const p = lerp(a, b, (s + 0.5) / n);
+          const onRoad = distToOtherRoads(p, null) <= halfRow + 3.5;
+          const onBulb = realBulbs.some(
+            (bulb) => Math.abs(len(sub(p, bulb.center)) - bulb.radius) <= 4,
+          );
+          if (onRoad || onBulb) close += 1;
+        }
+        along += L * (close / n);
+      }
+      return along >= 12;
+    };
+    for (let i = resLots.length - 1; i >= 0; i--) {
+      let poly = resLots[i]!.ring.map((p) => toLocal(frame, p));
+      if (poly.length >= 2 && len(sub(poly[0]!, poly[poly.length - 1]!)) < 0.05) poly.pop();
+      if (poly.length < 3) {
+        resLots.splice(i, 1);
+        continue;
+      }
+      if (!frontsPavement(poly)) {
+        let tip = poly[0]!;
+        let tipD = Infinity;
+        let aim: Vec | null = null;
+        for (const p of poly) {
+          for (const cl of roads) {
+            const hit = nearestOnPolyline(p, cl);
+            if (hit && hit.d < tipD) {
+              tipD = hit.d;
+              tip = p;
+              aim = hit.p;
+            }
+          }
+        }
+        const gap = tipD - halfRow;
+        if (aim && gap > 3 && gap < 28) {
+          const dir = norm(sub(aim, tip));
+          const shift = gap - 1.4;
+          const moved = poly.map((p) => add(p, scale(dir, shift)));
+          const acres = Math.abs(ringArea(moved)) / SQ_M_PER_ACRE;
+          const inside =
+            acres >= 0.4 &&
+            moved.every((p) => inParent(p)) &&
+            !overlapsPavement(moved.map((p) => toLatLng(frame, p))) &&
+            frontsPavement(moved);
+          const llMoved = moved.map((p) => toLatLng(frame, p));
+          const bites = resLots.some((other, j) => {
+            if (j === i) return false;
+            const ol = other.ring.map((pt) => toLocal(frame, pt));
+            return moved.some((p) => ol.length >= 3 && pointInPolyLocal(p, ol));
+          });
+          if (inside && !bites) {
+            poly = moved;
+            resLots[i] = { ring: llMoved, acres };
+          }
+        }
+      }
+      const seated = resLots[i]!.ring.map((p) => toLocal(frame, p));
+      if (!frontsPavement(seated)) resLots.splice(i, 1);
     }
   }
 

@@ -245,6 +245,32 @@ function exteriorRings(geom: SubdivideParcelGeometry): LatLng[][] {
   return out;
 }
 
+function interiorRings(geom: SubdivideParcelGeometry): LatLng[][] {
+  const out: LatLng[][] = [];
+  const polys = geom.type === "Polygon" ? [geom.coordinates] : geom.coordinates;
+  for (const poly of polys) {
+    for (let i = 1; i < poly.length; i++) {
+      const ring = poly[i];
+      if (ring && ring.length >= 4) out.push(ringToLatLng(ring));
+    }
+  }
+  return out;
+}
+
+/** Parent outline only. An interior ring is excluded land, not a road loop. */
+function exteriorGeometry(geom: SubdivideParcelGeometry): SubdivideParcelGeometry {
+  if (geom.type === "Polygon") {
+    const ring = geom.coordinates[0];
+    return ring ? { type: "Polygon", coordinates: [ring] } : geom;
+  }
+  return {
+    type: "MultiPolygon",
+    coordinates: geom.coordinates
+      .filter((poly) => poly[0] && poly[0].length >= 4)
+      .map((poly) => [poly[0]!]),
+  };
+}
+
 function buildParentFeatures(
   parcels: SubdivideConceptParcelInput[],
   altId: string,
@@ -253,7 +279,7 @@ function buildParentFeatures(
 ): SubdivideConceptFeature[] {
   return parcels.map((p, idx) => ({
     type: "Feature" as const,
-    geometry: p.geometry,
+    geometry: exteriorGeometry(p.geometry),
     properties: {
       kind: "parent" as const,
       id: `parent-${p.source}-${p.propId}`,
@@ -385,6 +411,7 @@ function buildAlternative(opts: {
   emphasis: string;
   parcels: SubdivideConceptParcelInput[];
   rings: LayoutRingSet;
+  holes: LatLng[][];
   parentAcres: number;
   parentHonesty: SubdivideHonestyTag;
   lotGoals: SubdivideLotGoals;
@@ -401,6 +428,7 @@ function buildAlternative(opts: {
     emphasis,
     parcels,
     rings,
+    holes,
     parentAcres,
     parentHonesty,
     lotGoals,
@@ -444,6 +472,7 @@ function buildAlternative(opts: {
     entrancePoint: entrance,
     adjoiningRoads: roads?.segments,
     mappedRouteIds: roads?.roads.map((r) => r.routeId),
+    holes,
   });
 
   const assumptions = [...layout.assumptions];
@@ -589,8 +618,10 @@ export function generateSubdivideConcepts(
   }
 
   const rings: LayoutRingSet = [];
+  const holes: LatLng[][] = [];
   for (const p of args.parcels) {
     rings.push(...exteriorRings(p.geometry));
+    holes.push(...interiorRings(p.geometry));
   }
 
   const rowWidthFt = args.rowWidthFt ?? 60;
@@ -643,6 +674,7 @@ export function generateSubdivideConcepts(
       emphasis: v.emphasis,
       parcels: args.parcels,
       rings,
+      holes,
       parentAcres,
       parentHonesty: args.parentHonesty,
       lotGoals: args.lotGoals,
