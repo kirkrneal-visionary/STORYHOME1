@@ -1,0 +1,247 @@
+{
+  "package": "ARCHIE_V44G5_GATE0_CORRECTED",
+  "implementer_verdict": "pass",
+  "independent_qa_verdict": "not_run",
+  "previous_independent_qa_verdict": "fail",
+  "infrastructure_started": false,
+  "v44g6_started": false,
+  "deployed": false,
+  "approval_flags_set_true": false,
+  "public_worker": "engine_v44g3.execute",
+  "zip": {
+    "path": "/cursor/stores/bc-907813ca-a479-4ef9-8877-67c1b2eb002a/docs/ARCHIE_V44G5_GATE0_CORRECTED_ADDITIVE_UPDATE.zip",
+    "bytes": 277050,
+    "sha256": "8509a42f63748cbf870a8ee9bacdc4bc4e47e770a0080300c7bcc245a8587047",
+    "crc_check": "clean",
+    "member_count": 26
+  },
+  "note": "This manifest is the sibling of the zip. It is not a zip member, so it can record the zip hash. Member hashes below were read back from the zip.",
+  "failed_source_sha256": {
+    "controller_v44g5.py": "c5009b0cb02be49d67f2b2e103263c706cfa89878f7c09dfbb910a0bd485f8a8",
+    "test_v44g5_gate0.py": "78b536225833d7caf12cb7e7355988792edc7ef29e7af4fbd944c3b46aabff8a"
+  },
+  "corrected_source_sha256": {
+    "controller_v44g5.py": "db0999c0d13d37a19334005a9021fca2a53594894b6eac76c8ea87382c0a4325",
+    "test_v44g5_gate0.py": "78b536225833d7caf12cb7e7355988792edc7ef29e7af4fbd944c3b46aabff8a",
+    "test_v44g5_gate0_correction.py": "0a68d84b83749cd6e0bdbb450aaedc011cad4305c529546cd772807aa777aa36"
+  },
+  "unchanged_sha256": {
+    "controller_v44g4b.py": "9f0ce0ca66ca4a3b15c6af8e52f9070219ddfd148c7dc30c87a2e8ffab36a61d",
+    "controller_v44g4a.py": "2738225634dd22b4043482d935a64c1e1a020be0e04d4e1aea9c6940af4d5140",
+    "controller_v44g4.py": "64772d79e16ae5c7d121b9d935fe327540e57ed6738c0e7d03c56339b13979bd",
+    "api_v44c.py": "d08b7d50fa30d72ad3831babc158a6c60e17eb1098f24733255dad6a6bcfe18c"
+  },
+  "pre_edit_tree_manifest_sha256": "5e631d798096e7336fc0bfd0989136e8a5af0de086a6fc6b5a3df0f284f3863a",
+  "tests": {
+    "test_v44g5_gate0.py": {
+      "passed": 8,
+      "failed": 0,
+      "skipped": 0,
+      "errors": 0,
+      "junit_seconds": 11.781
+    },
+    "test_v44g4b_controller.py": {
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "errors": 0,
+      "junit_seconds": 7.793
+    },
+    "test_v44g5_gate0_correction.py": {
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "errors": 0,
+      "junit_seconds": 16.756,
+      "isolated_mutations_inside": 19
+    }
+  },
+  "preserved_runs": {
+    "strict_eight": {
+      "publication": "held_baseline",
+      "hard_min_ac": 2.5,
+      "evaluations": 6,
+      "accepted_transitions": 0,
+      "score_m2": 6055.97920239839,
+      "missing_proposed_homesite": "L001"
+    },
+    "obstacle_eleven": {
+      "lots": "11/11",
+      "evaluations": 4,
+      "accepted_transitions": 2,
+      "baseline_score_m2": 5646.794956751386,
+      "score_m2": 4562.620646392737,
+      "drainage_hold": true,
+      "approvals_false": true
+    }
+  },
+  "overlay": {
+    "live_controller": "/tmp/archie-v44g5/work/controller_v44g5.py",
+    "live_original_tests": "/tmp/archie-v44g5/work/test_v44g5_gate0.py",
+    "live_correction_tests": "/tmp/archie-v44g5/work/test_v44g5_gate0_correction.py",
+    "failed_archive": "/tmp/archie-v44g5/failed-gate0-archive/",
+    "do_not_modify": [
+      "/tmp/archie-v44g4b",
+      "/agent/repos/STORYHOME1",
+      "/workspace"
+    ]
+  },
+  "zip_members": [
+    {
+      "path": "failed-gate0-archive/evidence/GATE0.md",
+      "sha256": "16609269b92170315c627c09ad9d478615cd693ce117f17cd55977e3b0ca9427",
+      "bytes": 3457,
+      "crc32": "3117a6f0"
+    },
+    {
+      "path": "failed-gate0-archive/evidence/QA.md",
+      "sha256": "206c84413c7f2ab1671ca82b68a290be518179fa994cb89ce1a1aaaac38f1169",
+      "bytes": 7273,
+      "crc32": "f06d9d5c"
+    },
+    {
+      "path": "failed-gate0-archive/evidence/junit.xml",
+      "sha256": "edfc8148e59dee8c6174fff696214aff449f6027753203d816bd40e406f477e6",
+      "bytes": 1134,
+      "crc32": "14780dac"
+    },
+    {
+      "path": "failed-gate0-archive/evidence/results.json",
+      "sha256": "3364e212541e47bdb7830e8a6423637dd7efcb689c14588317364122648a79f9",
+      "bytes": 2887,
+      "crc32": "bea83733"
+    },
+    {
+      "path": "failed-gate0-archive/fingerprints/archive-sha256.txt",
+      "sha256": "374b400a1e77aea57aac1654c90f0a8e9507bfc3e5789d0abdb30568a6364e6b",
+      "bytes": 1129,
+      "crc32": "0f9e76da"
+    },
+    {
+      "path": "failed-gate0-archive/fingerprints/pre-v44g5-sha256-manifest.txt",
+      "sha256": "5e631d798096e7336fc0bfd0989136e8a5af0de086a6fc6b5a3df0f284f3863a",
+      "bytes": 242612,
+      "crc32": "63a598e9"
+    },
+    {
+      "path": "failed-gate0-archive/qa/junit-g4b.xml",
+      "sha256": "1ebdef9163b158dea011eb9a2ae4798f25ebb18c24d3eb07256fa0a178f8ae38",
+      "bytes": 861,
+      "crc32": "30d56ffe"
+    },
+    {
+      "path": "failed-gate0-archive/qa/junit-gate0.xml",
+      "sha256": "1e32ac1c6a61ebcb12e126972cbf6a73a425bc79ba022b1d816ea9e8a3d8146e",
+      "bytes": 1134,
+      "crc32": "a9a71bba"
+    },
+    {
+      "path": "failed-gate0-archive/qa/pre-mtimes.txt",
+      "sha256": "a7cb977bbfd224b4b9b17cdd8a1dcca1160db9c78fd589a94bdb968aa52dde68",
+      "bytes": 188920,
+      "crc32": "4b1386d3"
+    },
+    {
+      "path": "failed-gate0-archive/qa/probe-stdout.txt",
+      "sha256": "dde4d5a8a2d5ca7d2c8eb5b9bcd5a7eef29b1fb1bffecd0711c6fcc0d8145b70",
+      "bytes": 26765,
+      "crc32": "f5e455ee"
+    },
+    {
+      "path": "failed-gate0-archive/qa/probe.json",
+      "sha256": "ce5a3d915e243556b867f17332f92f0a2f643a5b0b30fe16133af93b928ddc9f",
+      "bytes": 25895,
+      "crc32": "453d4da5"
+    },
+    {
+      "path": "failed-gate0-archive/qa/probe.py",
+      "sha256": "babe255a6fced6e18058fe4ed995305806625cd54d347b1b421eee7813342446",
+      "bytes": 19716,
+      "crc32": "8d0ebdfb"
+    },
+    {
+      "path": "failed-gate0-archive/source/controller_v44g5.py",
+      "sha256": "c5009b0cb02be49d67f2b2e103263c706cfa89878f7c09dfbb910a0bd485f8a8",
+      "bytes": 14962,
+      "crc32": "522740d2"
+    },
+    {
+      "path": "failed-gate0-archive/source/test_v44g5_gate0.py",
+      "sha256": "78b536225833d7caf12cb7e7355988792edc7ef29e7af4fbd944c3b46aabff8a",
+      "bytes": 12945,
+      "crc32": "9c47ff61"
+    },
+    {
+      "path": "pre-v44g5-sha256-manifest.txt",
+      "sha256": "5e631d798096e7336fc0bfd0989136e8a5af0de086a6fc6b5a3df0f284f3863a",
+      "bytes": 242612,
+      "crc32": "63a598e9"
+    },
+    {
+      "path": "corrected/controller_v44g5.py",
+      "sha256": "db0999c0d13d37a19334005a9021fca2a53594894b6eac76c8ea87382c0a4325",
+      "bytes": 21916,
+      "crc32": "ef02ef34"
+    },
+    {
+      "path": "corrected/test_v44g5_gate0.py",
+      "sha256": "78b536225833d7caf12cb7e7355988792edc7ef29e7af4fbd944c3b46aabff8a",
+      "bytes": 12945,
+      "crc32": "9c47ff61"
+    },
+    {
+      "path": "corrected/test_v44g5_gate0_correction.py",
+      "sha256": "0a68d84b83749cd6e0bdbb450aaedc011cad4305c529546cd772807aa777aa36",
+      "bytes": 12256,
+      "crc32": "8b7786a5"
+    },
+    {
+      "path": "logs/junit-correction.xml",
+      "sha256": "d120484d1f4cbf5a548c3c52d1f6fc7f7b6f2f8c46e20ef4b932cf168dca7fba",
+      "bytes": 1445,
+      "crc32": "655abe38"
+    },
+    {
+      "path": "logs/junit-g4b.xml",
+      "sha256": "3e1e252dcec3eef74ddc52c16a69c11e849d6933181bb3377c7e2db6315c37d2",
+      "bytes": 860,
+      "crc32": "ab5630fe"
+    },
+    {
+      "path": "logs/junit-original-gate0.xml",
+      "sha256": "8215b0e504adcad5bf79b6e0282bbc7ca3608543ca7ca8f971f7c0808083c7f3",
+      "bytes": 1134,
+      "crc32": "d0f76245"
+    },
+    {
+      "path": "logs/pytest-correction.txt",
+      "sha256": "f1b70505b578a8858af5cac86b77be1252459fb27db1bb4215fa5a8ef54ac120",
+      "bytes": 99,
+      "crc32": "3b08b670"
+    },
+    {
+      "path": "logs/pytest-g4b.txt",
+      "sha256": "c382cf73d7192f96739529392661536b075eef5bd99b674b3de8fb4717c97f24",
+      "bytes": 98,
+      "crc32": "6d44e259"
+    },
+    {
+      "path": "logs/pytest-original-gate0.txt",
+      "sha256": "adf07cd59b4d50ab37f561b45db0c2504644beda6358752651ad83d2193222b0",
+      "bytes": 99,
+      "crc32": "a10da5c9"
+    },
+    {
+      "path": "ARCHIE_V44G5_GATE0_CORRECTED_ENGINEERING_REPORT.md",
+      "sha256": "bab538862b3ad9a58e034e70f8869d559100fb8267b6370c585755645977b661",
+      "bytes": 5393,
+      "crc32": "0d39426f"
+    },
+    {
+      "path": "ARCHIE_V44G5_GATE0_CORRECTED_CONTINUITY.md",
+      "sha256": "63c2016ba0724e138d6b03ed19547e28dbe3e77cb3c12651dcf71f30df169aae",
+      "bytes": 3340,
+      "crc32": "6ee92c38"
+    }
+  ]
+}
